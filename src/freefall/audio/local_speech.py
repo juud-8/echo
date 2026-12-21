@@ -366,6 +366,9 @@ class Model:
         m = MODELS[spec]
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = min(THREADS, os.cpu_count() or 1)
+        opts.inter_op_num_threads = 1
+        opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         opts.log_severity_level = 3
         providers = device_providers(ort.get_available_providers())
         self.np, self.spec, self.device = np, spec, providers[0]

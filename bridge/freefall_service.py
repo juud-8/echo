@@ -15,17 +15,60 @@ import json
 import logging
 import os
 import secrets
+import sys
 from pathlib import Path
 from typing import Awaitable, Callable
 
 log = logging.getLogger("echo.freefall")
 
 ROOT = Path(__file__).resolve().parent.parent
-BRAIN_PY = Path(r"C:\Program Files\Freefall\brain\python\python.exe")
-BRAIN_SRC = ROOT / "freefall-src" / "src"
 SPEECH = ROOT / "speech-deps"
-CLIENT = Path(os.environ.get("ECHO_CLIENT", r"C:\ft\release\freefall-windows.exe"))
 PORT = int(os.environ.get("ECHO_BRAIN_PORT", "8767"))
+
+
+def _existing(*candidates: Path | None) -> Path:
+    """First path that is a file, else the last non-None candidate."""
+    last: Path | None = None
+    for p in candidates:
+        if p is None:
+            continue
+        last = p
+        if p.is_file():
+            return p
+    return last or Path()
+
+
+def _brain_python() -> Path:
+    env_py = Path(os.environ["ECHO_PYTHON"]) if os.environ.get("ECHO_PYTHON") else None
+    return _existing(
+        env_py,
+        ROOT / ".venv" / "Scripts" / "python.exe",
+        ROOT / "brain" / "python" / "python.exe",
+        Path(sys.executable),
+        Path(r"C:\Program Files\Freefall\brain\python\python.exe"),
+    )
+
+
+def _brain_src() -> Path:
+    src = ROOT / "src"
+    if (src / "freefall").is_dir():
+        return src
+    return ROOT / "freefall-src" / "src"
+
+
+def _client() -> Path:
+    env_c = Path(os.environ["ECHO_CLIENT"]) if os.environ.get("ECHO_CLIENT") else None
+    return _existing(
+        env_c,
+        ROOT / "bin" / "freefall-windows.exe",
+        ROOT / "clients" / "target" / "release" / "freefall-windows.exe",
+        Path(r"C:\ft\release\freefall-windows.exe"),
+    )
+
+
+BRAIN_PY = _brain_python()
+BRAIN_SRC = _brain_src()
+CLIENT = _client()
 KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "SUBQ_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY")
 BOOT = (
     "import sys, runpy; sys.path.insert(0, sys.argv.pop(1)); sys.path.append(sys.argv.pop(1)); "
@@ -228,7 +271,8 @@ class FreefallService:
         env.setdefault("ECHO_STEP_CHECK", os.environ.get("ECHO_STEP_CHECK", "off"))
         env.setdefault("ECHO_PLAN_CLOUD", os.environ.get("ECHO_PLAN_CLOUD", "always"))
         # The planner sees 1280 px screenshots, not 960, and thinks a little on every step.
-        env.setdefault("ECHO_PLAN_CLOUD_WIDTH", "1280")
+        env.setdefault("ECHO_PLAN_CLOUD_WIDTH", "960")
+        env.setdefault("FREEFALL_OPERATOR", "owl:http://127.0.0.1:8081/v1")
         env.setdefault("ECHO_PLAN_THINKING", "low")
         if os.environ.get("ECHO_LOG_RUNS") == "1" or os.environ.get("ECHO_RECORD") == "1":
             env.update(FREEFALL_LOG_SESSIONS="1", FREEFALL_RUNS_DIR=str(ROOT / "logs" / "runs"))

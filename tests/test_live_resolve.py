@@ -129,3 +129,58 @@ def test_uia_spanish_gmail_controls_and_exact_priority():
     assert match_ax("botón Fuente", gmail_es)[0]["title"] == "Fuente"
     # Accent-folded exact match on "Mas opciones de envio" still works when actually requested
     assert match_ax("Mas opciones de envio", gmail_es)[0]["title"] == "Más opciones de envío"
+
+
+def test_owl_grounder_falls_back_to_cloud_when_local_server_is_down():
+    import asyncio
+
+    import httpx
+
+    from freefall.live.resolve import OwlGrounder
+    from freefall.types import Frame
+
+    class Cloud:
+        name = "cloud"
+
+        async def locate(self, target, frame):
+            assert target == "Save"
+            return (11, 22)
+
+    class Down(httpx.BaseTransport):
+        def handle_request(self, request):
+            raise httpx.ConnectError("llama-server is not running")
+
+    g = OwlGrounder("owl:http://127.0.0.1:8081/v1", transport=Down(), zoom=False, fallback=Cloud())
+    assert asyncio.run(g.locate("Save", Frame(b"x", 80, 60, 0))) == (11, 22)
+    assert g._down
+    assert asyncio.run(g.locate("Save", Frame(b"x", 80, 60, 0))) == (11, 22)
+
+
+def test_a_failed_local_grounder_is_retried_after_the_cooldown(monkeypatch):
+    # llama-server starts on demand: a refusal while it loads must not turn local clicks off for the session.
+    import asyncio
+
+    import httpx
+
+    from freefall.live import resolve
+    from freefall.types import Frame
+
+    class Cloud:
+        name = "cloud"
+
+        async def locate(self, target, frame):
+            return (1, 2)
+
+    class Down(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            raise httpx.ConnectError("still loading")
+
+    now = [1000.0]
+    monkeypatch.setattr(resolve.time, "monotonic", lambda: now[0])
+    g = resolve.OwlGrounder("owl:http://127.0.0.1:8081/v1", transport=Down(), zoom=False, fallback=Cloud())
+    frame = Frame(b"x", 80, 60, 0)
+    assert asyncio.run(g.locate("Save", frame)) == (1, 2) and g.calls == 1 and g._down
+    assert asyncio.run(g.locate("Save", frame)) == (1, 2) and g.calls == 1  # skipped while cooling down
+    now[0] += resolve.LOCAL_RETRY_S + 1
+    assert not g._down
+    assert asyncio.run(g.locate("Save", frame)) == (1, 2) and g.calls == 2  # tried the local server again

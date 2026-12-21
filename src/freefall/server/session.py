@@ -1792,6 +1792,10 @@ class Session:
                 error=f"{why}: Live mode would stream your voice to its model",
             )
             raise ValueError(f"live mode is off while voice stays on this {HOST_WORD}")
+        # Local Live + cloud planner: the operator URL is required so operate()
+        # is registered even when llama-server is not running (UIA-first + cloud).
+        if split_spec(spec)[0] == "local" and not (cfg.operator or "").strip() and os.environ.get("ECHO_PLAN_CLOUD", "always") == "always":
+            cfg.operator = "owl:http://127.0.0.1:8081/v1"
         # The chosen model first, then the same company's fallbacks (a model
         # out of quota or not served yet). A client other than the app gets a
         # fallback only when the brain's config allows it too.
@@ -1811,17 +1815,30 @@ class Session:
                 grounder = None
                 if cfg.grounder:
                     try:
+                        cloud_fallback = None
+                        prov = (cfg.provider or "").strip()
+                        if (
+                            prov
+                            and not prov.startswith("fake:")
+                            and split_spec(prov)[0] not in ("local",)
+                            and cfg.grounder.startswith(("owl:", "swoop:", "minicpm:", "holo:"))
+                        ):
+                            try:
+                                cloud_fallback = ProviderGrounder(prov, cfg)
+                            except Exception:
+                                cloud_fallback = None
                         if cfg.grounder.startswith("owl:"):  # Echo: local GUI-Owl grounding
-                            grounder = OwlGrounder(cfg.grounder, zoom=cfg.holo_zoom)
+                            grounder = OwlGrounder(cfg.grounder, zoom=cfg.holo_zoom, fallback=cloud_fallback)
                         elif cfg.grounder.startswith(("swoop:", "minicpm:")):  # Echo: our trained click models
                             grounder = SwoopGrounder(
-                cfg.grounder,
-                zoom=cfg.holo_zoom,
-                confidence=(cfg.holo_confidence if cfg.holo_confidence != 0.85 else None),
-            )
+                                cfg.grounder,
+                                zoom=cfg.holo_zoom,
+                                confidence=(cfg.holo_confidence if cfg.holo_confidence != 0.85 else None),
+                                fallback=cloud_fallback,
+                            )
                         elif cfg.grounder.startswith("holo:"):
                             grounder = HoloGrounder(
-                                cfg.grounder, zoom=cfg.holo_zoom, confidence=cfg.holo_confidence
+                                cfg.grounder, zoom=cfg.holo_zoom, confidence=cfg.holo_confidence, fallback=cloud_fallback
                             )
                         else:
                             grounder = ProviderGrounder(cfg.grounder, cfg)

@@ -23,7 +23,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "freefall-src" / "src"))
+_ROOT = Path(__file__).resolve().parent.parent
+for _src in (_ROOT / "freefall-src" / "src", _ROOT / "src"):
+    if _src.is_dir():
+        sys.path.insert(0, str(_src))
 from freefall.audio import local_speech as ls  # noqa: E402
 
 PORT = 8793

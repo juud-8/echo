@@ -85,7 +85,7 @@ def shrink_cloud_frame(frame: Frame, max_width: int = CLOUD_WIDTH, quality: int 
         if w > max_width:
             nw = max_width
             nh = max(32, round(h * nw / w))
-            img = img.resize((nw, nh), Image.Resampling.LANCZOS)
+            img = img.resize((nw, nh), Image.Resampling.BILINEAR)
         else:
             nw, nh = w, h
         buf = BytesIO()
@@ -102,7 +102,7 @@ def _url(frame: Frame) -> str:
     with Image.open(BytesIO(frame.jpeg)) as im:
         img = im.convert("RGB")
     if img.width > WIDTH:
-        img = img.resize((WIDTH, max(32, round(img.height * WIDTH / img.width / 32) * 32)), Image.Resampling.LANCZOS)
+        img = img.resize((WIDTH, max(32, round(img.height * WIDTH / img.width / 32) * 32)), Image.Resampling.BILINEAR)
     buf = BytesIO()
     img.save(buf, "JPEG", quality=88)
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")

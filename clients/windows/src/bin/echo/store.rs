@@ -1,6 +1,6 @@
 //! Where Echo lives, the bar's saved place, Start with Windows, and a small log.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use windows::Win32::System::Registry::{
@@ -8,13 +8,28 @@ use windows::Win32::System::Registry::{
 };
 use windows::core::w;
 
-/// The echo-pc folder: ECHO_HOME, or the folder above the one Echo.exe is in
-/// (echo-pc\app\Echo.exe).
+/// True when `dir` is the Echo home (contains bridge\bridge.py).
+fn is_home(dir: &Path) -> bool {
+    dir.join("bridge").join("bridge.py").is_file()
+}
+
+/// Walk `start` and its ancestors until a folder containing bridge\bridge.py.
+fn find_home(start: &Path) -> Option<PathBuf> {
+    start.ancestors().find(|d| is_home(d)).map(Path::to_path_buf)
+}
+
+/// The echo-pc folder: ECHO_HOME, or the checkout/install root that holds
+/// `bridge\bridge.py`. Installed layout is `%LOCALAPPDATA%\Echo\app\Echo.exe`
+/// (parent of the exe's folder). A source build is `clients\target\release\echo.exe`
+/// (walk ancestors until `bridge\bridge.py`).
 pub fn home() -> PathBuf {
     if let Some(h) = std::env::var_os("ECHO_HOME") {
         return PathBuf::from(h);
     }
     let exe = std::env::current_exe().unwrap_or_default();
+    if let Some(dir) = exe.parent().and_then(find_home) {
+        return dir;
+    }
     exe.parent()
         .and_then(|d| d.parent())
         .map(PathBuf::from)
@@ -100,5 +115,30 @@ pub fn set_autostart(on: bool) {
         } else {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Echo"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn find_home_walks_ancestors_to_bridge_py() {
+        let tmp = std::env::temp_dir().join(format!("echo-home-{}", std::process::id()));
+        let nested = tmp.join("clients").join("target").join("release");
+        fs::create_dir_all(tmp.join("bridge")).unwrap();
+        fs::write(tmp.join("bridge").join("bridge.py"), b"# test").unwrap();
+        fs::create_dir_all(&nested).unwrap();
+        assert_eq!(find_home(&nested).as_deref(), Some(tmp.as_path()));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn echo_home_env_wins() {
+        // SAFETY: this test process is the only writer of ECHO_HOME here.
+        unsafe { std::env::set_var("ECHO_HOME", r"C:\echo-test-home") };
+        assert_eq!(home(), PathBuf::from(r"C:\echo-test-home"));
+        unsafe { std::env::remove_var("ECHO_HOME") };
     }
 }

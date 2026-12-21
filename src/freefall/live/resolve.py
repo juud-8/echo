@@ -422,18 +422,44 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tup
     return group[i], best
 
 
-class HoloGrounder:
+# A local click server that failed (refused, timed out, crashed) is skipped for
+# this long, then tried again: llama-server starts on demand and may still be
+# loading on the first click, so one failure must not cost the whole session.
+LOCAL_RETRY_S = 30.0
+
+
+class _LocalCooldown:
+    _down_until = 0.0
+
+    @property
+    def _down(self) -> bool:
+        return time.monotonic() < self._down_until
+
+    @_down.setter
+    def _down(self, value: bool) -> None:
+        self._down_until = time.monotonic() + LOCAL_RETRY_S if value else 0.0
+
+
+class HoloGrounder(_LocalCooldown):
     """Locate a target with Holo4's normalized click tool."""
 
-    def __init__(self, spec: str, *, transport=None, zoom=True, confidence=0.85):
+    def __init__(self, spec: str, *, transport=None, zoom=True, confidence=0.85, fallback=None):
         self.zoom = zoom
         self.capture_crop = None
         self.confidence = confidence
         self.name = spec
         self.calls = 0
         self.transport = transport
+        self.fallback = fallback
+        self._down = False
 
     async def locate(self, target: str, frame: Frame) -> tuple[int, int] | None:
+        pt = None if self._down else await self._locate_local(target, frame)
+        if pt is None and self.fallback is not None:
+            return await self.fallback.locate(target, frame)
+        return pt
+
+    async def _locate_local(self, target: str, frame: Frame) -> tuple[int, int] | None:
         from . import holo
 
         prompt = f"Click the {target}."
@@ -457,6 +483,7 @@ class HoloGrounder:
                     buf = BytesIO()
                     detail.image.save(buf, "JPEG", quality=95, subsampling=0)
                     crop = Frame(buf.getvalue(), *detail.image.size, frame.t)
+                    left = top = 0
                 elif frame.width <= 1280 and frame.height <= 720:
                     return first
                 else:
@@ -470,32 +497,46 @@ class HoloGrounder:
                     return pixel(frame, detail.project(refined["x"] / 1000, refined["y"] / 1000))
                 return left + x, top + y
         except Exception:
+            self._down = True
             return None
 
 
-class OwlGrounder:
+class OwlGrounder(_LocalCooldown):
     """Locate a target with GUI-Owl-1.5 on a local llama.cpp server ("owl:http://host:port/v1")."""
 
-    def __init__(self, spec: str, *, transport=None, zoom=True):
+    def __init__(self, spec: str, *, transport=None, zoom=True, fallback=None):
         self.name = spec
         self.capture_crop = None
         self.warmer = ClickPrewarm("owl", spec.removeprefix("owl:"), transport, zoom)
         self.calls = 0
         self.zoom = zoom
         self.transport = transport
+        self.fallback = fallback
+        self._down = False
 
     async def locate(self, target: str, frame: Frame) -> tuple[int, int] | None:
         from . import owl
 
-        self.warmer.stop()
-        self.calls += 1
-        try:
-            async with httpx.AsyncClient(base_url=self.name.removeprefix("owl:"), timeout=8,
-                                         transport=self.transport, trust_env=False) as client:
-                return await owl.locate(client, frame, target, zoom=self.zoom, capture_crop=self.capture_crop,
-                                        observe=self.warmer.observe)
-        except Exception:
-            return None
+        pt = None
+        if not self._down:
+            self.warmer.stop()
+            self.calls += 1
+            try:
+                async with httpx.AsyncClient(
+                    base_url=self.name.removeprefix("owl:"),
+                    timeout=httpx.Timeout(8.0, connect=0.5),
+                    transport=self.transport,
+                    trust_env=False,
+                ) as client:
+                    pt = await owl.locate(
+                        client, frame, target, zoom=self.zoom, capture_crop=self.capture_crop, observe=self.warmer.observe
+                    )
+            except Exception:
+                self._down = True
+                pt = None
+        if pt is None and self.fallback is not None:
+            return await self.fallback.locate(target, frame)
+        return pt
 
 
 MINICPM_DEFAULT_CONFIDENCE = 0.145
@@ -546,12 +587,12 @@ def _early_patch_stable(source, latest, x: int, y: int, *, max_delta: int = 24, 
         return False
 
 
-class SwoopGrounder:
+class SwoopGrounder(_LocalCooldown):
     """Echo: our own trained click models on a local llama.cpp server:
     "swoop:http://host:port" (Swooplet-Omni-2B) or "minicpm:http://host:port/v1"
     (MiniCPM-o with the click LoRA on for these requests only)."""
 
-    def __init__(self, spec: str, *, transport=None, zoom=True, confidence: float | None = None):
+    def __init__(self, spec: str, *, transport=None, zoom=True, confidence: float | None = None, fallback=None):
         self.kind, _, self.url = spec.partition(":")
         if confidence is None:
             if self.kind == "minicpm":
@@ -568,29 +609,40 @@ class SwoopGrounder:
         self.calls = 0
         self.zoom = zoom
         self.transport = transport
+        self.fallback = fallback
+        self._down = False
 
     async def locate(self, target: str, frame: Frame) -> tuple[int, int] | None:
         from . import swoop
 
-        if self.warmer:
-            # Reuse the exact KV-cached frame (or briefly await a >65%-done matching
-            # prewarm) so llama-server hits 100% prompt cache (~17 ms vs 1,100 ms cold).
-            warm = await self.warmer.await_matching_warm_frame(frame)
-            if warm is not None:
-                frame = warm
-            self.warmer.stop()
-        self.calls += 1
-        try:
-            async with httpx.AsyncClient(base_url=self.url, timeout=8,
-                                         transport=self.transport, trust_env=False) as client:
-                if self.kind == "minicpm":
-                    return await swoop.minicpm_locate(
-                        client, frame, target, zoom=self.zoom, confidence=self.confidence,
-                        capture_crop=self.capture_crop, observe=self.warmer.observe,
-                    )
-                return await swoop.swoop_locate(client, frame, target, zoom=self.zoom, capture_crop=self.capture_crop)
-        except Exception:
-            return None
+        pt = None
+        if not self._down:
+            if self.warmer:
+                # Reuse the exact KV-cached frame (or briefly await a >65%-done matching
+                # prewarm) so llama-server hits 100% prompt cache (~17 ms vs 1,100 ms cold).
+                warm = await self.warmer.await_matching_warm_frame(frame)
+                if warm is not None:
+                    frame = warm
+                self.warmer.stop()
+            self.calls += 1
+            try:
+                async with httpx.AsyncClient(
+                    base_url=self.url, timeout=httpx.Timeout(8.0, connect=0.5),
+                    transport=self.transport, trust_env=False,
+                ) as client:
+                    if self.kind == "minicpm":
+                        pt = await swoop.minicpm_locate(
+                            client, frame, target, zoom=self.zoom, confidence=self.confidence,
+                            capture_crop=self.capture_crop, observe=self.warmer.observe,
+                        )
+                    else:
+                        pt = await swoop.swoop_locate(client, frame, target, zoom=self.zoom, capture_crop=self.capture_crop)
+            except Exception:
+                self._down = True
+                pt = None
+        if pt is None and self.fallback is not None:
+            return await self.fallback.locate(target, frame)
+        return pt
 
 
 class ProviderGrounder:

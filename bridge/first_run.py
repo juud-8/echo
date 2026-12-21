@@ -50,6 +50,7 @@ def _models_needed(setup, install_dir: Path) -> list[dict]:
     except Exception:
         have_vision = False
     for m in setup.select_models_for_hardware(manifest):
+        # Integrated GPUs already omit Echo Vision 1 in select_models_for_hardware.
         if have_vision and str(m.get("id", "")).startswith("echo_vision_1"):
             continue
         if not m.get("url") or m.get("installer_hook") or m.get("placeholder"):

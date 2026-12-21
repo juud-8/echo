@@ -31,6 +31,22 @@ def load_manifest(manifest_path: Path | None = None) -> dict:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
+def detect_gpu_adapter_name() -> str:
+    """Best-effort Windows GPU name (empty string if undetectable)."""
+    try:
+        import subprocess
+        out = subprocess.check_output(
+            [
+                "powershell", "-NoProfile", "-Command",
+                "(Get-CimInstance Win32_VideoController | Sort-Object AdapterRAM -Descending | Select-Object -First 1).Name",
+            ],
+            text=True, timeout=5, creationflags=0x08000000,
+        ).strip()
+        return out
+    except Exception:
+        return ""
+
+
 def detect_gpu_vram_gb() -> float:
     """Best-effort Windows GPU VRAM query (returns 0.0 if undetectable)."""
     try:
@@ -58,13 +74,42 @@ def detect_gpu_vram_gb() -> float:
         return 0.0
 
 
+def is_integrated_gpu(vram_gb: float | None = None, name: str | None = None) -> bool:
+    """True for Intel HD/UHD/Iris and other adapters with < 6 GB dedicated VRAM.
+
+    Pass `vram_gb`/`name` to avoid probing this machine (tests and explicit
+    hardware selection). When both are omitted, this PC's adapter is queried.
+    """
+    probe = vram_gb is None and name is None
+    vram = detect_gpu_vram_gb() if vram_gb is None else vram_gb
+    if vram < 6.0:
+        return True
+    n = detect_gpu_adapter_name() if probe else (name or "")
+    return any(h in n.lower() for h in ("intel hd", "intel uhd", "intel iris", "hd graphics", "uhd graphics"))
+
+
 def select_models_for_hardware(manifest: dict, vram_gb: float | None = None) -> list[dict]:
-    """Select Q8_0 for GPUs >= 12 GB VRAM and Q4_K_M for smaller GPUs."""
+    """Select Q8_0 for GPUs >= 12 GB VRAM and Q4_K_M for smaller GPUs.
+
+    Integrated GPUs (< 6 GB dedicated VRAM, or Intel HD/UHD/Iris) skip the
+    Echo Vision 1 GGUF files and keep on-device speech/TTS only (UIA-first
+    + cloud vision fallback).
+    """
     vram = detect_gpu_vram_gb() if vram_gb is None else vram_gb
     thresh = float(manifest.get("vram_q8_threshold_gb", 12.0))
+    # Explicit vram_gb (tests, manual pick): never probe this PC. Otherwise check the adapter name too.
+    igpu = is_integrated_gpu(vram, "" if vram_gb is not None else detect_gpu_adapter_name())
     chosen = []
     for m in manifest.get("models", []):
         tier = m.get("tier")
+        dest = str(m.get("dest_rel", "")).replace("\\", "/")
+        vision = (
+            str(m.get("id", "")).startswith("echo_vision_1")
+            or "echo-vision-1" in dest
+            or tier in ("high_vram", "standard_vram")
+        )
+        if igpu and vision:
+            continue
         if tier == "high_vram" and vram < thresh:
             continue
         if tier == "standard_vram" and vram >= thresh:

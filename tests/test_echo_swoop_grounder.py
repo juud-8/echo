@@ -18,6 +18,8 @@ def frame():
 def transport(seen):
     def handle(req):
         seen.append(req)
+        if req.url.path.endswith("/lora-adapters"):
+            return httpx.Response(200, json=[{"id": 0, "scale": 0.0}])
         if req.url.path.endswith("/props"):
             return httpx.Response(200, json={"media_marker": "<m>"})
         if req.url.path.endswith("/completion"):
@@ -38,7 +40,8 @@ def test_minicpm_turns_its_click_lora_on_for_this_request_only():
     seen = []
     p = asyncio.run(SwoopGrounder("minicpm:http://x:1/v1", transport=transport(seen), zoom=False).locate("Save button", frame()))
     assert p is not None and abs(p[0] - 961) <= 1 and abs(p[1] - 271) <= 1
-    assert b'"lora": [{"id": 0, "scale": 1.0}]' in seen[0].content or b'"lora":[{"id":0,"scale":1.0}]' in seen[0].content
+    bodies = [r.content for r in seen]
+    assert any(b'"lora": [{"id": 0, "scale": 1.0}]' in b or b'"lora":[{"id":0,"scale":1.0}]' in b for b in bodies)
 
 
 def test_no_answer_is_none():

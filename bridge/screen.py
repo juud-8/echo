@@ -44,7 +44,7 @@ class Grabber:
         self._thumb = thumb
         if img.width > max_width:
             h = round(img.height * max_width / img.width)
-            img = img.resize((max_width, h), Image.Resampling.LANCZOS)
+            img = img.resize((max_width, h), Image.Resampling.BILINEAR)
         out = io.BytesIO()
         img.save(out, "JPEG", quality=quality, optimize=False)
         return out.getvalue()

@@ -84,14 +84,26 @@ fn connect() -> Result<WebSocket<TcpStream>, String> {
     Ok(ws)
 }
 
+fn python_for_bridge(home: &std::path::Path) -> std::path::PathBuf {
+    let candidates = [
+        home.join(".venv").join("Scripts").join("pythonw.exe"),
+        home.join(".venv").join("Scripts").join("python.exe"),
+        home.join("bridge").join(".venv").join("Scripts").join("pythonw.exe"),
+        home.join("brain").join("python").join("pythonw.exe"),
+        home.join("brain").join("python").join("python.exe"),
+    ];
+    candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| home.join("brain").join("python").join("pythonw.exe"))
+}
+
 /// Starts the bridge (it runs the brain and the client) without a window.
 fn start_bridge() -> bool {
     use std::os::windows::process::CommandExt;
     let home = store::home();
     let bridge = home.join("bridge");
-    let venv_py = bridge.join(".venv").join("Scripts").join("pythonw.exe");
-    let bundled_py = home.join("brain").join("python").join("pythonw.exe");
-    let pythonw = if venv_py.is_file() { venv_py } else { bundled_py };
+    let pythonw = python_for_bridge(&home);
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     let started = std::process::Command::new(&pythonw)
