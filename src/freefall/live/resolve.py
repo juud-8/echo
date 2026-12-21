@@ -134,7 +134,6 @@ STOP = {
     "o",
     "le",
     "du",
-    "de",
     "et",
     "der",
     "die",

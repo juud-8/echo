@@ -271,7 +271,9 @@ def run_gui(install_root: Path) -> int:
                 finished_ok[0] = True
                 root.after(0, lambda: (pbar.configure(value=100), status_var.set("Setup complete! Launching Echo…"), root.after(900, root.destroy)))
             except Exception as exc:
-                root.after(0, lambda: (status_var.set(f"Paused / error: {exc}"), btn_go.configure(state="normal")))
+                # Bind now: Python deletes `exc` when the except block ends, before Tk runs the lambda.
+                msg = f"Paused / error: {exc}"
+                root.after(0, lambda: (status_var.set(msg), btn_go.configure(state="normal")))
 
         threading.Thread(target=worker, daemon=True).start()
 

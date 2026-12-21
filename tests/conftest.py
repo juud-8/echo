@@ -9,6 +9,7 @@ and Linux: help wanted) on the public repo. Fix the cause, then delete the line.
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -55,6 +56,24 @@ WINDOWS_KNOWN_FAILURES: dict[str, str] = {
     # tests/test_safety_tasks_capture.py
     "tests/test_safety_tasks_capture.py::test_run_logs_are_owner_only": POSIX_MODES,
 }
+
+
+# Echo's public checkout leaves out Freefall's CI scripts, GitHub workflows and
+# protocol spec. Tests that read them at import time are skipped (not errors)
+# when the file is missing, so the rest of the suite still runs.
+_ROOT = Path(__file__).resolve().parent.parent
+_NEEDS = {
+    "scripts/ci/check_msi.py": ("test_check_msi.py", "test_msi_paths.py", "test_msi_rustflags.py"),
+    "scripts/ci/release_files.py": ("test_release_files.py",),
+    ".github/workflows/ci.yml": ("test_windows_msi_installer.py", "test_windows_msi_python.py"),
+    "protocol/freefall-protocol.v1.json": (
+        "test_protocol_spec.py",
+        "test_replay.py",
+        "test_routine_replay_asks_again.py",
+        "test_routines.py",
+    ),
+}
+collect_ignore = [name for need, names in _NEEDS.items() if not (_ROOT / need).is_file() for name in names]
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -180,3 +199,14 @@ def _tests_do_not_depend_on_the_host(request: pytest.FixtureRequest, monkeypatch
 def _risk_model_on(monkeypatch):
     """Echo ships with the per-line risk call off; the gate's tests exercise it."""
     monkeypatch.setenv("ECHO_RISK_MODEL", "on")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_user_config(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
+    """Tests never read this computer's ~/.config/freefall/config.toml: Echo's
+    launcher writes one (stt = "parakeet:v3", a local grounder) that would
+    change what the CLI and session tests see."""
+    from freefall import config
+
+    home = tmp_path_factory.mktemp("config-home")
+    monkeypatch.setattr(config, "CONFIG_PATHS", [home / "config.toml", config.CWD_CONFIG])

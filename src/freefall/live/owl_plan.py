@@ -301,7 +301,8 @@ async def next_cloud(
             limit = ttft_limit if first_chunk_t is None else chunk_limit
             try:
                 if limit > 0:
-                    chunk = await asyncio.wait_for(stream_iter.__anext__(), timeout=limit)
+                    async with asyncio.timeout(limit):
+                        chunk = await stream_iter.__anext__()
                 else:
                     chunk = await stream_iter.__anext__()
             except StopAsyncIteration:
