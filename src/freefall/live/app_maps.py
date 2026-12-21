@@ -1,4 +1,4 @@
-"""Portable, privacy-preserving per-app UIA Route Maps.
+"""Portable, privacy-preserving per-app UIA Route Maps (BRIEF-20 #2).
 
 Two strictly separated stores:
   1. Shipped library (`app_maps_library.json`, in-repo): generic, reviewed

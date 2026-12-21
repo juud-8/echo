@@ -3,7 +3,7 @@
 ; clean uninstaller, and First-Run Setup Wizard (DPAPI API keys + Echo Vision 1 & Kokoro download).
 
 #define MyAppName "Echo"
-#define MyAppVersion "1.0.2"
+#define MyAppVersion "1.0.3"
 #define MyAppPublisher "Echo"
 #define MyAppExeName "Echo.exe"
 

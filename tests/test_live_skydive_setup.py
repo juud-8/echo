@@ -151,7 +151,7 @@ def test_done_is_refused_while_the_screen_lacks_the_result():
     a.job_open, a.last_act_t, a.job_t = True, 9.0, 1.0
     assert "unverified" not in asyncio.run(a.tool_done("made the zip"))
 
-    # A check that could not run is not success: finish, but say "not confirmed".
+    # A check that could not run is not success (BRIEF-13): finish, but say "not confirmed".
     async def blind(summary):
         return None
 

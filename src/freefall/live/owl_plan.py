@@ -45,6 +45,7 @@ click @"name"  double @"name"  drag @"from" @"to"  scroll @"name" 0 5   visible 
 note.show {"id":"n1","text":"1. Step one\\n2. Step two","x":78,"y":20,"size":"md","color":"echo"}   place a dark-glass floating text card on screen (x/y are 0-100% screen coords; size: sm|md|lg|xl or 12-48; color: echo|pink|purple|peach|red|orange|yellow|green|blue|cyan|white|#RRGGBB; optional "target":"Button" or "arrow_x"/"arrow_y" draws a pointer arrow to that spot; multiple notes allowed with distinct ids)
 note.update {"id":"n1","size":"lg","x":82,"y":15,"color":"red"}   move, resize, recolor, or edit an existing on-screen note (only specify fields to change; omit id to update the most recent note)
 note.hide {"id":"n1"}      remove one on-screen note by id, or {"id":"all"} to clear all notes
+echo.update                update Echo itself (this app). Write it alone when the user asks to update, check for updates or install an update and nothing in the request, the conversation or the screen in front points to something else (an app, a game, a driver, Windows Update): "update", "check for updates", "update it for me" with no other context mean Echo
 done "Done."               only when the screen shows the request completed (keep it short: "Done." for completed actions, NO URLs or long explanations; for questions, give only the short direct answer)
 fail "why"                 only when it is impossible
 ask "question"             only when you need something only the user knows (which file, a password not given, a choice between real options); Echo asks them and goes on with the answer
@@ -68,7 +69,9 @@ Rules:
 - After open, look before you say done or ask: apps often start with a popup (error, crash recovery / safe mode, update, sign-in, what's new). Handle it the safe way (e.g. Run in Normal Mode, Not now, Close, OK) or, if it needs the user's decision, ask with exactly what it says. Never tell the user an app is open unless the screen shows its main window.
 - If the last lines did not work, do it a different way. If the request came from voice recognition and contains a misheard word, match it to the closest visible app, folder, or element name on screen. If the user is simply asking a question about what is already visible on screen or a general-knowledge question that needs NO computer action, reply directly with done "<concise direct answer>" (zero clicks/actions). Write done only when the screen shows it. For lookup/question requests, ONLY write done when the webpage is actually visible on screen (never answer from memory if another window covers the browser), and state the exact visible answer concisely using plain spoken words for units (e.g. "euros", "metres") without inventing dates or facts not shown on screen."""
 
-LINE = re.compile(r'^\s*(open|type|press|click|double|drag|scroll|move|note\.show|note\.update|note\.hide|done|fail|ask|wait)\b.*$', re.I)
+UPDATE_MARK = "[[echo.update]]"
+
+LINE = re.compile(r'^\s*(open|type|press|click|double|drag|scroll|move|note\.show|note\.update|note\.hide|echo\.update|done|fail|ask|wait)\b.*$', re.I)
 
 
 def shrink_cloud_frame(frame: Frame, max_width: int = CLOUD_WIDTH, quality: int = CLOUD_JPEG_QUALITY) -> Frame:
@@ -160,6 +163,10 @@ def parse(text: str) -> tuple[list[str], str | None, str]:
             if m:
                 line = m.group(1)
         if verb == "wait":
+            break
+        if verb == "echo.update":
+            # Echo's app sees the mark and runs its own updater (bridge.py).
+            end, said = "done", UPDATE_MARK
             break
         if verb in ("done", "fail", "ask"):
             end = verb

@@ -1,4 +1,4 @@
-"""Unit tests for UX & Takeover=Pause fixes."""
+"""Unit tests for Day Round 22 / BRIEF-21 UX & Takeover=Pause fixes."""
 from __future__ import annotations
 
 import asyncio

@@ -123,8 +123,12 @@ _SELF_CTRL_BRIDGE: list[tuple[str, str]] = [
     ("stop_live", r"^(?:please\s+)?(?:stop\s+listening|pause\s+listening|turn\s+off\s+live|go\s+to\s+sleep|deja\s+de\s+escuchar)(?:\s+please)?[.!]*$"),
     ("mute_voice", r"^(?:please\s+)?(?:be\s+quiet|quiet|mute\s+yourself|shut\s+up|stop\s+talking|don'?t\s+talk|c[aá]llate|silencio)(?:\s+please)?[.!]*$"),
     ("unmute_voice", r"^(?:please\s+)?(?:unmute\s+yourself|unmute\s+echo|speak\s+again|talk\s+to\s+me)(?:\s+please)?[.!]*$"),
+    ("update_echo", r"^(?:hey\s+echo[,.]?\s+)?(?:please\s+|can\s+you\s+|could\s+you\s+|go\s+ahead\s+and\s+)?(?:update\s+(?:yourself|echo)(?:\s+for\s+me)?|(?:check|look|search)\s+(?:for\s+)?(?:an?\s+|any\s+)?(?:new\s+)?updates?\s+for\s+(?:echo|yourself)|(?:are\s+there|is\s+there|do\s+you\s+have)\s+(?:an?\s+|any\s+)?(?:new\s+)?(?:updates?|versions?)\s+(?:for|of)\s+(?:you|echo)|(?:is\s+there\s+)?a\s+new(?:er)?\s+version\s+of\s+(?:you|echo)|actual[ií]zate|actualiza\s+echo)(?:\s+please)?[.!?]*$"),
     ("clear_ui", r"^(?:please\s+)?(?:clear\s+(?:that|it|the\s+bubble|the\s+screen|the\s+notes?|notes?)|dismiss(?:\s+that)?|quita\s+eso|borra\s+eso)(?:\s+please)?[.!]*$"),
 ]
+
+
+UPDATE_MARK = "[[echo.update]]"  # owl_plan.UPDATE_MARK
 
 
 def classify_self_control(text: str) -> str | None:
@@ -188,10 +192,63 @@ def current_model() -> str:
     return "haiku"
 
 
+# Echo's settings for a new install (Freefall's own defaults are for the Mac
+# app: an OpenRouter planner and Gemini Live). Written once, never over a
+# file the user has.
+DEFAULT_CONFIG = """\
+# Echo settings (Freefall config). API keys are not stored here: Echo keeps them
+# in your Windows user environment (Echo menu > API keys).
+provider = "anthropic:claude-haiku-5-5"
+decider = "openai:gpt-6-luna"
+confirmations = true
+max_tokens = 4000
+# The local Echo Vision model, started by Echo while it works.
+grounder = "minicpm:http://127.0.0.1:8081/v1"
+live_provider = "local:owl"
+operator = "owl:http://127.0.0.1:8081/v1"
+"""
+
+
+def ensure_config() -> None:
+    """A new install has no config file: write Echo's. One without a planner
+    line gets Claude Haiku (what the Echo menu shows by default)."""
+    try:
+        if not FREEFALL_CONFIG.exists():
+            FREEFALL_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+            FREEFALL_CONFIG.write_text(DEFAULT_CONFIG, encoding="utf-8")
+            return
+        text = FREEFALL_CONFIG.read_text(encoding="utf-8")
+        if not _provider_line(text.splitlines()):
+            FREEFALL_CONFIG.write_text(_with_provider(text, MODELS["haiku"]), encoding="utf-8")
+    except OSError as exc:
+        log.warning("could not write %s: %s", FREEFALL_CONFIG, exc)
+
+
+def _provider_line(lines: list[str]) -> int | None:
+    """Index of the top-level `provider = ...` line (not one inside a [table])."""
+    for i, ln in enumerate(lines):
+        t = ln.strip()
+        if t.startswith("["):
+            return None
+        if t.startswith("provider") and t[len("provider"):].lstrip().startswith("="):
+            return i
+    return None
+
+
+def _with_provider(text: str, value: str) -> str:
+    lines = text.splitlines()
+    i = _provider_line(lines)
+    if i is not None:
+        lines[i] = f'provider = "{value}"'
+    else:
+        lines.insert(0, f'provider = "{value}"')  # before any [table], so it stays top-level
+    return "\n".join(lines) + "\n"
+
+
 def set_model(model: str) -> None:
-    lines = FREEFALL_CONFIG.read_text(encoding="utf-8").splitlines()
-    out = [f'provider = "{MODELS[model]}"' if ln.strip().startswith("provider") and "=" in ln else ln for ln in lines]
-    FREEFALL_CONFIG.write_text("\n".join(out) + "\n", encoding="utf-8")
+    ensure_config()
+    text = FREEFALL_CONFIG.read_text(encoding="utf-8")
+    FREEFALL_CONFIG.write_text(_with_provider(text, MODELS[model]), encoding="utf-8")
 
 
 def tailscale_ip(wait_s: float = 30) -> str | None:
@@ -259,6 +316,9 @@ class Hub:
         # Live with the phone's microphone: the phone that started it hears the
         # agent; its audio goes to Freefall in place of the PC's microphone.
         self.live_phone: Client | None = None
+        # A spoken task is running (the bar shows Stop); the timer that ends it after a lasting Listening.
+        self.live_working = False
+        self._live_idle: asyncio.Task | None = None
         self.wmcp = agent.WindowsMCP() if ENGINE != "freefall" else None
         self.client_api = agent.make_client() if ENGINE != "freefall" else None
         self.quit = lambda: None  # main() sets it: Quit from the bar
@@ -299,6 +359,16 @@ class Hub:
 
     # --- Freefall events -> phone messages --------------------------------
     async def on_ff_event(self, ev: dict) -> None:
+        # The planner decided "update" meant Echo itself (owl_plan.UPDATE_MARK).
+        if any(UPDATE_MARK in str(ev.get(f, "")) for f in ("text", "summary", "detail")):
+            if time.monotonic() - getattr(self, "_update_asked", 0.0) > 15:
+                self._update_asked = time.monotonic()
+                await self._apply_self_control("update_echo")
+            for f in ("text", "summary", "detail"):
+                if UPDATE_MARK in str(ev.get(f, "")):
+                    ev[f] = str(ev[f]).replace(UPDATE_MARK, "").strip()
+            if ev.get("ev") in ("say", "transcript") and not ev.get("text"):
+                return
         kind, tid = ev.get("ev"), self.task_id
         history(str(kind), task=tid, **{k: v for k, v in ev.items() if k != "ev"})
         if (kind == "label" and ev.get("label") == "Paused") or kind == "stopped" or (
@@ -356,6 +426,15 @@ class Hub:
                     self.paused = False
                     self._cancel_pause_expiry()
                     await self.broadcast({"type": "task.paused", "paused": False})
+                if not self.busy and not was_paused and self.ff is not None and self.ff.live:
+                    # A spoken (Live) task: the bar shows its Stop pill while Echo works.
+                    if self._live_idle is not None:
+                        self._live_idle.cancel()
+                        self._live_idle = None
+                    if not self.live_working:
+                        self.live_working = True
+                        await self.broadcast_local({"type": "task.update", "id": "live", "state": "running",
+                                                    "label": "Working"})
                 if self.busy or was_paused:
                     shown = str(detail).strip() if detail else (lbl if lbl != "Working" else "")
                     await self.broadcast({
@@ -368,6 +447,16 @@ class Hub:
                 self.paused = False
                 self._cancel_pause_expiry()
                 await self.broadcast({"type": "task.paused", "paused": False})
+            elif lbl == "Listening" and self.live_working and self._live_idle is None:
+                # Listening comes for a moment between every batch of clicks: only a
+                # Listening that lasts means the spoken task is over.
+                # Echo's reply ends it at once (transcript below); this is the fallback.
+                async def idle() -> None:
+                    await asyncio.sleep(8.0)
+                    self._live_idle = None
+                    await self.end_live_task()
+
+                self._live_idle = asyncio.create_task(idle())
         elif kind == "say":
             self.last_say = str(ev.get("text", ""))[:300]
             await self.broadcast({"type": "say", "id": tid, "text": self.last_say})
@@ -407,6 +496,8 @@ class Hub:
                 sc = classify_self_control(text)
                 if sc is not None:
                     await self._apply_self_control(sc)
+            if role == "agent" and text.strip() and self.live_working:
+                await self.end_live_task()
             if role == "agent" and text.strip():
                 self._last_task_ok = True
                 self._last_task_t = time.monotonic()
@@ -536,6 +627,16 @@ class Hub:
             await self.broadcast_local({"type": "echo.control", "action": action})
         elif action == "stop_live" and self.ff is not None and self.ff.live:
             await self.set_live(False)
+        elif action == "update_echo":
+            # "Update yourself", "any updates?": the same as the menu's update item,
+            # its progress shown under the cloud.
+            hub = self
+
+            class _Bar:
+                async def send(self, msg: dict) -> None:
+                    await hub.broadcast_local(msg)
+
+            asyncio.create_task(self.update(_Bar()))
 
     async def start_task(self, c: Client, msg: dict) -> None:
         text = str(msg.get("text", "")).strip()
@@ -547,7 +648,7 @@ class Hub:
         sc = classify_self_control(text)
         if sc is not None:
             await self._apply_self_control(sc)
-            if sc in ("hide_bar", "show_bar", "stop_live"):
+            if sc in ("hide_bar", "show_bar", "stop_live", "update_echo"):
                 await c.send({"type": "task.done", "id": tid, "ok": True, "summary": "Done."})
                 return
         fr = getattr(self, "first_run", None)
@@ -632,12 +733,15 @@ class Hub:
 
     def stop_task(self, reason: str) -> bool:
         if self.ff is not None:
-            if not self.busy and not getattr(self, "paused", False):
+            if not self.busy and not getattr(self, "paused", False) and not self.live_working:
                 return False
             self.paused = False
             self._cancel_pause_expiry()
             log.info("Stopping task %s (%s)", self.task_id, reason)
-            asyncio.get_running_loop().create_task(self.ff.send({"op": "stop"}))
+            loop = asyncio.get_running_loop()
+            loop.create_task(self.ff.send({"op": "stop"}))
+            if self.live_working:
+                loop.create_task(self.end_live_task())
             return True
         if self.busy:
             log.info("Stopping task %s (%s)", self.task_id, reason)
@@ -822,9 +926,37 @@ class Hub:
                 await self.ff.restart()
             await self.broadcast_local(self.settings_msg())
 
+    async def end_live_task(self) -> None:
+        """A spoken (Live) task finished: the bar drops its Stop pill."""
+        if self._live_idle is not None and self._live_idle is not asyncio.current_task():
+            self._live_idle.cancel()
+        self._live_idle = None
+        if self.live_working:
+            self.live_working = False
+            await self.broadcast_local({"type": "task.done", "id": "live", "ok": True, "summary": ""})
+
     def settings_msg(self) -> dict:
         fr = getattr(self, "first_run", None)
-        return {"type": "settings", "model": current_model(), "keys": fr.saved_names() if fr is not None else []}
+        return {"type": "settings", "model": current_model(), "keys": fr.saved_names() if fr is not None else [],
+                "update": getattr(self, "update_ver", "")}
+
+    async def watch_updates(self) -> None:
+        """Tell the bar when a newer Echo is on GitHub: shortly after start, then every 6 hours.
+        Nothing is downloaded until the user picks Install the update in the menu."""
+        import updater
+
+        await asyncio.sleep(float(os.environ.get("ECHO_UPDATE_FIRST_S", "20")))
+        log.info("Checking GitHub for a newer Echo (this is v%s)", updater.current())
+        while True:
+            try:
+                info = await asyncio.to_thread(updater.check)
+                if info["newer"] and info["latest"] != getattr(self, "update_ver", ""):
+                    self.update_ver = info["latest"]
+                    log.info("Echo v%s is available (this is v%s)", info["latest"], info["current"])
+                    await self.broadcast_local({"type": "update.available", "version": info["latest"]})
+            except Exception as exc:  # noqa: BLE001 - offline, rate limit: try again later
+                log.info("update check skipped: %s", exc)
+            await asyncio.sleep(6 * 3600)
 
     async def update(self, c) -> None:
         """Check for updates (Echo menu): the latest GitHub release, installed silently if newer."""
@@ -899,8 +1031,10 @@ async def main() -> None:
                         handlers=[logging.StreamHandler(sys.stdout),
                                   logging.FileHandler(HERE / "logs" / "bridge.log", encoding="utf-8")])
     restore_cursor()  # a crash or kill last time may have left it hidden
+    ensure_config()  # before Freefall starts: it reads this file
     hub = Hub(load_token())
     hub.loop = asyncio.get_running_loop()
+    hub.update_watch = asyncio.create_task(hub.watch_updates())
     quit_event = asyncio.Event()
     hub.quit = quit_event.set
     tray = None

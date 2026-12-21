@@ -1,4 +1,4 @@
-"""Regression tests for timeout root causes in
+"""Regression tests for BRIEF-16 item 3: timeout root causes in
 obs_video_specs, vscode_fib_run, and excalidraw_flow."""
 
 from __future__ import annotations
@@ -107,7 +107,7 @@ def test_effect_settled_catches_quiet_screen_and_falls_back_on_animation():
 
 
 def test_deferred_done_preserves_summary_so_closed_dialog_is_not_reopened(monkeypatch):
-    """when done is held after a click with
+    """BRIEF-16 #3 (obs_video_specs): when done is held after a click with
     NO_EFFECT, the planner keeps the read summary in history instead of forgetting
     it and reopening Settings."""
     monkeypatch.setenv("ECHO_PLAN_CLOUD", "always")
@@ -191,7 +191,7 @@ def test_wait_turn_waits_for_visual_change_instead_of_spinning_at_120ms(monkeypa
 
 
 def test_owl_plan_parses_and_executes_named_drag(monkeypatch):
-    """drag lines must parse in owl_plan,
+    """BRIEF-16 #3 (excalidraw_flow / sort): drag lines must parse in owl_plan,
     repair common near-misses, and resolve both named endpoints through _operate_plan."""
     lines, end, _ = owl_plan.parse('click @"Rectangle"\ndrag @"left of canvas" @"center of canvas"')
     assert lines == ['click @"Rectangle"', 'drag @"left of canvas" @"center of canvas"'] and end is None

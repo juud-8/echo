@@ -133,7 +133,7 @@ FRESH_FRAME_WAIT_S = 0.6
 RESULT_GAP_S = 0.5
 # Echo: done is refused while the screen clearly lacks the result, this
 # many times per request at most (the decider can be wrong too).
-# Echo: below an even chance it is not done; a check that
+# Echo (BRIEF-13 review): below an even chance it is not done; a check that
 # could not run (no frame, decider error) is never taken as success.
 DONE_DOUBT = 0.5
 MAX_DONE_REFUSALS = 2
@@ -249,7 +249,7 @@ def _choose_plan_thinking(
     unresolved: bool = False,
     done_refusals: int = 0,
 ) -> str | None:
-    """Step-adaptive thinking mode for the cloud line planner.
+    """Step-adaptive thinking mode for the cloud line planner (BRIEF-20 #4).
 
     - `adaptive_fast` (default): `off` (~470 ms TTFT) on clean initial/forward steps
       (step 1-2 with no refusals, failures, repeats, or done-check doubts), escalating
@@ -314,6 +314,12 @@ def _defer_unverified_send(
         held = lines[send_idx]
         return before_send, held
     return lines, None
+
+
+OPEN_NOT_CLEAN = (
+    "stopped after open: the screen did not clearly show the opened app's main window (an error, popup, "
+    "dialog or loading screen may be in front). Look at the screen now: deal with any popup first, then go on."
+)
 
 
 def _needs_chunk_barrier(prev_line: str, next_line: str = "") -> bool:
@@ -1467,7 +1473,7 @@ class LiveAgent:
         self.trace.append({"t": round(self.s.clock.now(), 3), "steer": text[:200]})
 
     def extend_goal(self, text: str) -> None:
-        """Echo: final transcript extended an already-confirmed
+        """Echo (BRIEF-15): final transcript extended an already-confirmed
         speculative clause. Unlike steer(), never aborts the in-flight
         reversible step; the planner adopts the full goal on its next look."""
         if self._goal_extensions is None:
@@ -1507,13 +1513,13 @@ class LiveAgent:
         self.prewarm_for_speech()
 
     def prewarm_for_speech(self) -> None:
-        """Echo: start AX prefetch and grounder prewarm while the user speaks."""
+        """Echo (BRIEF-15): start AX prefetch and grounder prewarm while the user speaks."""
         if (self.lookahead is not None and self._early_enabled
                 and os.environ.get("ECHO_PLAN_CLOUD") != "auto"):
             self.lookahead.warm_for_speech()
 
     def begin_speculative(self, clause: str, generation: int = 0, *, managed: bool = True) -> SpeculativeState:
-        """Echo: start speculative execution on a stable partial clause.
+        """Echo (BRIEF-15): start speculative execution on a stable partial clause.
 
         Reversible steps execute immediately; irreversible steps pre-ground and
         hold until `confirm_speculative` or `abandon_speculative` is called.
@@ -1866,7 +1872,7 @@ class LiveAgent:
                 if getattr(getattr(self, "backend", None), "streams_frames", True):
                     # Echo: answer once the frame showing the step's result has been
                     # sent, so the model's next move is planned on the new screen,
-                    # not on the one from before the step.
+                    # not on the one from before the step (Neon REPORT-4).
                     acted = time.monotonic()
                     while self._frame_sent_mono < acted and time.monotonic() - acted < FRESH_FRAME_WAIT_S:
                         await asyncio.sleep(0.03)
@@ -2305,13 +2311,13 @@ class LiveAgent:
                 if q_kind is not None:
                     return await self._answer_question(goal, q_kind, trace, result)
             try:
-              # speed: speculatively open read-only web lookup URLs (Wikipedia / live
+              # BRIEF-19 speed: speculatively open read-only web lookup URLs (Wikipedia / live
               # conversion / weather) or explicit initial app/workspace/URL targets before step 1
               # so Haiku skips an entire launch round trip.
               from .. import instant as _instant
 
               target_app = getattr(self.s, "target_app", None)
-              # Portable, privacy-preserving Experience Replay (0 planner calls).
+              # BRIEF-20 #1: Portable, privacy-preserving Experience Replay (0 planner calls).
               # Runs through the exact same UIA + WireGate + PendingLine path; falls back
               # seamlessly to the cloud planner if any UIA target is missing or screen differs.
               if (
@@ -2606,7 +2612,7 @@ class LiveAgent:
                                         frame = warm or stream.shrink(ring.newest() or frame)
                                         lines, end, said, raw = await owl_plan.next_cloud(planner, cloud, frame, names)
                                 else:
-                                    # step-adaptive thinking (`off` on clean step 1-2 for
+                                    # BRIEF-20 #4: step-adaptive thinking (`off` on clean step 1-2 for
                                     # ~470 ms TTFT, escalating to `low` on surprises or step >= 3) +
                                     # smaller 960 px planner screenshots (1280 px kept for read lookups).
                                     cfg = getattr(self.s, "cfg", None)
@@ -2668,6 +2674,7 @@ class LiveAgent:
 
                                         async def _stream_worker() -> None:
                                             last_ran_line = ""
+                                            before_batch = ring.newest()
                                             last_seq_cur = ring.seq
                                             all_done: list = []
                                             all_effects: list = []
@@ -2690,6 +2697,14 @@ class LiveAgent:
                                                     await self._settle_between_chunks(
                                                         last_ran_line.lower(), batch, last_seq_cur
                                                     )
+                                                if last_ran_line and line_verb(last_ran_line) == "open" and not (
+                                                    await self._opened_cleanly(before_batch, [last_ran_line])
+                                                ):
+                                                    planner.history.append(OPEN_NOT_CLEAN)
+                                                    last_out = {**last_out, "replan": True}
+                                                    stream_abort.set()
+                                                    break
+                                                before_batch = ring.newest()
                                                 chunk_seq = [ring.seq]
                                                 out_b = await self._run_plan_lines(
                                                     batch,
@@ -2937,7 +2952,8 @@ class LiveAgent:
                                 if trained:
                                     use_cloud = True
                                     entry["escalate"] = "stale plan"
-                                planner.note(out.get("done") or ["(nothing)"], "stopped: the request or target changed")
+                                planner.note(out.get("done") or ["(nothing)"],
+                                             out.get("replan_note") or "stopped: the request or target changed")
                                 continue
                             done_statuses = out.get("done") or []
                             ran_count = sum(1 for status in done_statuses if not act_failed(status))
@@ -3100,7 +3116,7 @@ class LiveAgent:
                                 )
                                 continue
                             if end == "done" and (unresolved or opened_before_read):
-                                # Echo: "done" was written before the lines ran; they failed,
+                                # Echo (BRIEF-13): "done" was written before the lines ran; they failed,
                                 # or an `open` just launched a page/app that must be inspected to answer.
                                 # Preserve the model's summary in history so read-and-close tasks
                                 # (e.g. reading OBS Settings then closing it) do not lose what they read.
@@ -3215,7 +3231,7 @@ class LiveAgent:
             # Let Explorer register the clicked item selection before Shift+F10 opens its context menu.
             await asyncio.sleep(0.15)
         elif "settled" in getattr(self.s, "capabilities", ()):
-            # Echo: always wait for a settled frame after the chunk's
+            # Echo (BRIEF-13/16): always wait for a settled frame after the chunk's
             # LAST line dispatched (never an earlier line in the same chunk), so window
             # switches (open) and dialogs (ctrl+s) finish before the next chunk binds.
             if last_low.startswith("open "):
@@ -3330,7 +3346,7 @@ class LiveAgent:
                 await wait_still(self.s.ring, LAUNCH_TIMEOUT, launch=True)
             else:
                 await wait_still(self.s.ring)
-        # Focus-change UIA prefetch on window/dialog/menu transitions
+        # BRIEF-20 #2: Focus-change UIA prefetch on window/dialog/menu transitions
         # so the next UIA click resolves in ~0 ms from `resolver.prefetched`.
         # Always invalidate stale prefetched elements first so a newly opened
         # context menu or window never binds to the old window's elements!
@@ -3411,6 +3427,14 @@ class LiveAgent:
                 cur = dict(self._screen_notes[nid])
         else:
             nid = raw_id or f"n{len(self._screen_notes) + 1}"
+            target = str(payload.get("target") or "").strip().lower()
+            same = next((k for k, v in self._screen_notes.items()
+                         if target and str(v.get("target") or "").strip().lower() == target), None)
+            if same is not None and same != nid:
+                # Echo: a second note pointing at the same thing replaces the first
+                # (2026-12-21: two "Scale" notes stacked after a re-plan).
+                self._screen_notes.pop(same, None)
+                await self.s.emit("ink.draw", shape="note_hide", params={"id": same})
             cur = {"id": nid, "text": "", "x": 78, "y": 20, "font_size": 18, "color": "echo"}
 
         if "text" in payload and payload["text"] is not None:
@@ -3468,6 +3492,8 @@ class LiveAgent:
             params["arrow_x"] = int(round(float(cur["arrow_x"]) / 100.0 * fw))
             params["arrow_y"] = int(round(float(cur["arrow_y"]) / 100.0 * fh))
 
+        if payload.get("target"):
+            cur["target"] = str(payload["target"])
         self._screen_notes[nid] = cur
         self._last_note_id = nid
         await self.s.emit("ink.draw", shape="note", params=params, ttl_ms=600_000)
@@ -3519,6 +3545,7 @@ class LiveAgent:
             if chunk and hasattr(self.s, "label"):
                 await self.s.label("Working", _human_step_label(chunk[0]))
             last_seq = [self.s.ring.seq]
+            before_chunk = self.s.ring.newest()
             f2 = next((k for k, ln in enumerate(chunk) if ln.strip().lower() == "press f2"), None)
             if f2 is not None:
                 # Echo: F2 renames whatever has focus. 2026-12-17 a missed click left the user's
@@ -3552,6 +3579,11 @@ class LiveAgent:
                 if out.get("feedback") == STALE_STEP:
                     return {**out, "ok": False, "error": STALE_STEP}
                 await self._settle_between_chunks(chunk[-1].lower(), chunks[i + 1], last_seq[0])
+                if line_verb(chunk[-1]) == "open" and not await self._opened_cleanly(before_chunk, [chunk[-1]]):
+                    # 2026-12-21: Notepad reopened a deleted file and showed an error; the
+                    # planned type/enter lines went into the error box. Never type blind
+                    # after an open: look again first.
+                    return {"ok": True, "done": list(done), "replan": True, "replan_note": OPEN_NOT_CLEAN}
         return out
 
     async def _f2_target_problem(self) -> str | None:
@@ -3695,7 +3727,7 @@ class LiveAgent:
                 err = await self.key_guard(wait=False)
             if err:
                 return result(False, error=err)
-            # Echo: while the user is still speaking (speculative
+            # Echo (BRIEF-15): while the user is still speaking (speculative
             # mode), reversible steps run at once while irreversible steps hold
             # after target pre-grounding until the final transcript confirms.
             spec = getattr(self, "speculative", None)
@@ -3973,7 +4005,9 @@ class LiveAgent:
                     answer = await minicpm.check(client, before, after, description)
         except Exception:
             pass
-        self.trace.append({"open_check": answer, "what": what[:80]})
+        trace = getattr(self, "trace", None)
+        if isinstance(trace, list):
+            trace.append({"open_check": answer, "what": what[:80]})
         return answer == "yes"
 
     def _screen(self) -> dict:
@@ -4113,7 +4147,7 @@ class LiveAgent:
         request finished; None when it cannot tell (no frame, an error)."""
         frame = self.s.ring.newest()
         if self.last_act_t is not None:
-            # Echo: judge a frame from after the last action, never the one before it.
+            # Echo (BRIEF-13/19): judge a frame from after the last action, never the one before it.
             # On settled-capable clients, a settled frame after last_act_t is already at rest;
             # on static pages (e.g. a pre-opened Wikipedia article that has been idle >= 0.8 s while
             # Haiku read it), accept the settled newest frame immediately instead of stalling 1.0 s.

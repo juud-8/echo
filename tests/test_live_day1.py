@@ -1,4 +1,4 @@
-"""Regression tests for speed optimizations."""
+"""Regression tests for BRIEF-19 Day Round 1 speed optimizations."""
 
 import asyncio
 import time

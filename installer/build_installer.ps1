@@ -27,6 +27,13 @@ $srcPy = "C:\Program Files\Freefall\brain\python"
 $dstPy = Join-Path $stage "brain\python"
 robocopy $srcPy $dstPy /E /XD __pycache__ /XF *.pyc *.pyo /NFL /NDL /NJH /NJS /NC /NS | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy brain\python failed ($LASTEXITCODE)" }
+# Local speech-to-text (local-ai\stt_server.py) needs these; the Freefall runtime
+# does not ship them. Pinned to the versions Echo is tested with.
+& (Join-Path $dstPy "python.exe") -m pip install --no-cache-dir --disable-pip-version-check --no-warn-script-location `
+  "numpy==2.5.5" "onnxruntime==1.23.2" "onnx-asr==0.13.0" | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "pip install of the speech packages failed ($LASTEXITCODE)" }
+& (Join-Path $dstPy "python.exe") -c "import numpy, onnxruntime, onnx_asr; print('speech packages OK')"
+if ($LASTEXITCODE -ne 0) { throw "speech packages do not import" }
 
 Write-Host "3/6 Staging Freefall/Echo brain source..."
 robocopy (Join-Path $pubRoot "src") (Join-Path $stage "freefall-src\src") /E /XD __pycache__ /XF *.pyc *.pyo /NFL /NDL /NJH /NJS /NC /NS | Out-Null

@@ -1,4 +1,4 @@
-"""Portable, privacy-preserving Experience Replay workflows.
+"""Portable, privacy-preserving Experience Replay workflows (BRIEF-20 #1).
 
 Two strictly separated stores:
   1. Shipped library (`workflow_library.json`, in-repo): generic, reviewed,

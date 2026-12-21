@@ -1,4 +1,4 @@
-"""Tests for portable, privacy-preserving Experience Replay workflows."""
+"""Tests for portable, privacy-preserving Experience Replay workflows (BRIEF-20 #1)."""
 from __future__ import annotations
 
 import json

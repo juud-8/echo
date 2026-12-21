@@ -206,7 +206,7 @@ WINDOWS_ROLES = {
 def mac_roles(candidates: list[dict]) -> list[dict]:
     """Candidates with Windows role names given their AX equivalents."""
     # The Windows role is kept as win_role: "document" (a web page) must stay
-    # distinct from text areas for the in-page tie-break in match_ax.
+    # distinct from text areas for the in-page tie-break in match_ax (BRIEF-13).
     return [
         {**c, "role": WINDOWS_ROLES[c["role"]], "win_role": c["role"]}
         if isinstance(c.get("role"), str) and c["role"] in WINDOWS_ROLES else c
@@ -730,7 +730,7 @@ class Resolver:
         # Content-hashed per-frame visual grounding LRU (adapted from DeskDive's GroundingCache):
         # avoids re-invoking the 2-3 s vision grounder for the same target on an identical frame.
         self._ground_cache: OrderedDict[tuple[bytes, str], tuple[int, int]] = OrderedDict()
-        # Echo: the plan step already read the AX table; the first
+        # Echo (BRIEF-13): the plan step already read the AX table; the first
         # lookup reuses it while no changed frame arrived since (ring.changes),
         # instead of a second ax.query round trip (47 ms median, 281 ms p90).
         self.prefetched: tuple[int, float, list[dict], Frame | None] | None = None
@@ -966,7 +966,7 @@ class Resolver:
                     cands, ax_frame = cached
                 if cands is None:  # client cannot answer AX queries
                     break
-                # Echo: the Windows table marks disabled controls enabled=false; never click one.
+                # Echo (BRIEF-13): the Windows table marks disabled controls enabled=false; never click one.
                 cands = [c for c in mac_roles(cands) if c.get("enabled") is not False]
                 self.last_cands = cands
                 m = match_ax(target, cands)

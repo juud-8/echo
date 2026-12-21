@@ -51,6 +51,7 @@ pub enum Act {
     KeyGemini,
     /// The key typed in the menu is ready: the bar takes it with `take_key`.
     KeySave,
+    Tour,
 }
 
 /// A key typed into the menu, waiting for the bar to send it (env name, key).
@@ -84,7 +85,7 @@ impl Act {
         use Act::*;
         [
             Stop, Live, Voice, Haiku, Luna, Deep, Autostart, Update, Hide, Quit, OpenPlanner, OpenKeys,
-            KeyAnthropic, KeyOpenai, KeyDeepseek, KeyGemini, KeySave,
+            KeyAnthropic, KeyOpenai, KeyDeepseek, KeyGemini, KeySave, Tour,
         ]
             .into_iter()
             .find(|a| *a as usize == n)
@@ -103,6 +104,8 @@ pub struct State {
     pub keys: u8,
     pub autostart: bool,
     pub hotkey: bool,
+    /// A newer Echo is out (the bridge checks GitHub on start and every few hours).
+    pub update: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -162,9 +165,10 @@ fn label(a: Act, s: &State) -> (&'static str, Option<&'static str>) {
         Act::Live => ("Live conversation", None),
         Act::Voice => ("Push to talk", Some("Ctrl+Alt+Space")),
         Act::Autostart => ("Start with Windows", None),
-        Act::Update => ("Check for updates", None),
-        Act::Hide => ("Hide", Some(if s.hotkey { "Ctrl+Alt+E" } else { "" })),
+        Act::Update => if s.update { ("Install the update", Some("New")) } else { ("Check for updates", None) },
+        Act::Hide => ("Hide", None),
         Act::Quit => ("Quit Echo", None),
+        Act::Tour => ("How to use Echo", None),
         Act::OpenPlanner => ("Planner", Some(PLANNERS[(s.model as usize).min(2)].1)),
         Act::OpenKeys => ("API keys", None),
         Act::KeySave => ("Save", None),
@@ -230,7 +234,7 @@ fn build(state: &State, open: Option<Act>, editing: Option<Act>) -> Vec<Row> {
             }
         }
     }
-    rows.extend([Row::Line, Row::Plain(Act::Update), Row::Plain(Act::Hide), Row::Plain(Act::Quit)]);
+    rows.extend([Row::Line, Row::Plain(Act::Tour), Row::Plain(Act::Update), Row::Plain(Act::Hide), Row::Plain(Act::Quit)]);
     rows
 }
 

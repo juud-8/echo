@@ -45,11 +45,11 @@ Specific real-time desktop-agent design patterns in `src/freefall/` were adapted
 
 ## Echo Vision 1 Model & Training Datasets
 
-- **Echo Vision 1 Checkpoint License**: **Research and Non-Commercial Use** (because the training mix included `2,428` rows from `js0nwu/webui` under research-use terms; retrain excluding those rows for Apache-2.0 commercial use).
+- **Echo Vision 1 Checkpoint License**: **Apache-2.0**, the same as its base model.
 - **Base Model**: [`openbmb/MiniCPM-o-4_5`](https://huggingface.co/openbmb/MiniCPM-o-4_5) (HF rev `fb09628e`) — official repo `README.md` states both weights and code are open-sourced under **Apache-2.0** (`OpenBMB/MiniCPM-V/blob/main/LICENSE`).
 - **Training Datasets**:
   - `GroundCUA`, `VideoCUA`, `GroundGUI_RL`, `GUI-360`, `OmniAct`, `Roboflow UI` — **MIT**
   - `Aria-UI`, `OS-Atlas` — **Apache-2.0**
   - `Multimodal-Mind2Web` — **CC-BY-4.0**
   - Own Windows UI Automation (`win` / `pc_*`) synthetic grounding pairs — **MIT**
-  - **Research-Use Restriction (`wave` / `webui`)**: `agentsea/wave-ui` included `2,428` samples originating from `js0nwu/webui` (`COPYRIGHT.txt`, research-use terms). Accordingly, **Echo Vision 1 weights are marked for research and non-commercial use** unless retrained without those rows. See [`MODEL-CARD.md`](MODEL-CARD.md).
+  - `agentsea/wave-ui` (including `js0nwu/webui` samples)

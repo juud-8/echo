@@ -18,7 +18,8 @@ Echo combines a lightweight Rust Windows desktop companion (floating top orb + c
    - **8 to 11 GB VRAM**: `Echo Vision 1 Q4_K_M` (`4.7 GB`, `80.6%`) + `mmproj-F16`
    - **Voice (CPU)**: Parakeet v3 speech recognition + Kokoro-82M voice
 3. Right-click the cloud, open **API keys** and paste the key for your planner. If you ask for something before adding one, Echo opens that field for you. Keys are encrypted with Windows DPAPI (`%APPDATA%\Echo\keys.dpapi`) and never logged.
-4. Click the cloud or press **Ctrl+Alt+Space** and say what you need. **Check for updates** in the same menu installs new releases.
+4. Click the cloud or press **Ctrl+Alt+Space** and say what you need. A short tour shows the basics the first time (it's under **How to use Echo** in the menu too). While Echo works, **Stop** ends the task.
+5. Updates: Echo checks for new versions by itself and tells you. Say "update yourself" or right-click and pick **Install the update**. On 1.0.2 or older, pick **Check for updates** once to get there.
 
 ### Planners
 
@@ -138,6 +139,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File installer\build_installer.ps
 
 ## Credits & License
 
-Echo is licensed under the **MIT License** (see [`LICENSE`](LICENSE)). It builds on **[Freefall](https://github.com/walidboulanouar/freefall)** (`MIT License`) and integrates open-source runtimes and models including **llama.cpp** (MIT), **MiniCPM-o 4.5** (Apache-2.0 per official HF repo; **Echo Vision 1** merged weights are marked **research and non-commercial use** due to `2,428` `webui` training rows — see [`MODEL-CARD.md`](MODEL-CARD.md)), **Parakeet v3** (CC-BY-4.0), **Kokoro-82M** (Apache-2.0), and **Misaki** (Apache-2.0).
+Echo is licensed under the **MIT License** (see [`LICENSE`](LICENSE)). It builds on **[Freefall](https://github.com/walidboulanouar/freefall)** (`MIT License`) and integrates open-source runtimes and models including **llama.cpp** (MIT), **MiniCPM-o 4.5** (Apache-2.0; **Echo Vision 1**, our fine-tune of it, is Apache-2.0 too — see [`MODEL-CARD.md`](MODEL-CARD.md)), **Parakeet v3** (CC-BY-4.0), **Kokoro-82M** (Apache-2.0), and **Misaki** (Apache-2.0).
 
 **Zero GPL-licensed code is vendored in this repository.** Full attributions, dataset audits, and optional external fallback notices are documented in [`CREDITS.md`](CREDITS.md).

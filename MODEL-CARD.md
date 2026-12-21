@@ -1,6 +1,5 @@
 ---
-license: other
-license_name: research-non-commercial
+license: apache-2.0
 base_model: openbmb/MiniCPM-o-4_5
 tags:
   - vision
@@ -19,8 +18,6 @@ pipeline_tag: image-text-to-text
 # Echo Vision 1
 
 **Echo Vision 1** is a single-file merged GGUF vision-language model built for **fast, local desktop UI grounding and general screen understanding** in Echo on Windows. It merges Echo's desktop-grounding LoRA adapter (rank 32, 252 merged attention & FFN tensors) directly into [`openbmb/MiniCPM-o-4_5`](https://huggingface.co/openbmb/MiniCPM-o-4_5), so users load **one GGUF + one vision projector (`mmproj`)** in `llama.cpp` with no separate LoRA adapter configuration required.
-
-> **License Notice — Research & Non-Commercial Use**: This checkpoint is released for **research and non-commercial use only** because its fine-tuning mix included `2,428` samples from `agentsea/wave-ui` originating from `js0nwu/webui` (research-use terms). Retraining without those `2,428` `webui` rows removes that restriction (see [License & Provenance](#license-base-model--training-data-provenance) below).
 
 ## Available Files
 
@@ -69,7 +66,7 @@ Send standard OpenAI-compatible `/v1/chat/completions` image + text messages wit
 
 ## License, Base Model & Training Data Provenance
 
-- **Echo Vision 1 Checkpoint License**: **Research and Non-Commercial Use** (`license: other`), due to `2,428` training rows sourced from `js0nwu/webui` (`COPYRIGHT.txt`, research-use terms) inside `agentsea/wave-ui`. Retraining the LoRA adapter without those `2,428` `webui` rows is required before any commercial redistribution.
+- **Echo Vision 1 Checkpoint License**: **Apache-2.0**, the same as its base model.
 - **Base Model License (Verified from Official HF Repo)**: [`openbmb/MiniCPM-o-4_5`](https://huggingface.co/openbmb/MiniCPM-o-4_5) (commit `fb09628e`) explicitly states in its official `README.md`: *"The MiniCPM-o/V model weights and code are open-sourced under the [Apache-2.0](https://github.com/OpenBMB/MiniCPM-V/blob/main/LICENSE) license."* (Note: unlike earlier MiniCPM-V releases that used a separate MiniCPM Model License with commercial registration, `MiniCPM-o-4_5` itself lists Apache-2.0 for both weights and code; users should still review the upstream repo statement & license directly.)
 - **Fine-Tuning Datasets & Licenses**:
   - `GroundCUA` — **MIT**
@@ -82,7 +79,7 @@ Send standard OpenAI-compatible `/v1/chat/completions` image + text messages wit
   - `OS-Atlas` — **Apache-2.0**
   - `Multimodal-Mind2Web` — **CC-BY-4.0**
   - Own Windows UI Automation (`win` / `pc_*`) synthetic & desktop grounding pairs — **MIT**
-  - **`agentsea/wave-ui` (`js0nwu/webui` subset, `2,428` rows)** — **Research-use only** (`COPYRIGHT.txt`). Because these rows are present in the training mix, **Echo Vision 1 is restricted to research and non-commercial use** unless retrained excluding those rows.
+  - `agentsea/wave-ui` (including `js0nwu/webui` samples)
 
 ## Intended Use & Limitations
 

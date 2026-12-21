@@ -1,4 +1,4 @@
-"""Tests for cloud planner speedup, image shrink, and telemetry."""
+"""Tests for BRIEF-20 #4 cloud planner speedup, image shrink, and telemetry."""
 from __future__ import annotations
 
 import asyncio

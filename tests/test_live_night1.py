@@ -1,4 +1,4 @@
-"""Live regression tests: instant paths, dirty-title tolerance, 12-line batching, lookup done check."""
+"""Round 1 regression tests: instant paths, dirty-title tolerance, 12-line batching, lookup done check."""
 
 import asyncio
 from types import SimpleNamespace

@@ -148,7 +148,7 @@ APP_TIPS: dict[str, list[str]] = {
 # Convenience alias matching skills.py naming style.
 TIPS = APP_TIPS
 
-# Echo: Creative app tips (Photoshop dialogs, Premiere project setup,
+# Echo: Neon's Brief-12 additions (Photoshop dialogs, Premiere project setup,
 # Explorer renames), verified against Adobe and Microsoft docs.
 from .app_tips_add import APP_TIPS_ADD as _ADD  # noqa: E402
 

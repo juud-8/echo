@@ -1,4 +1,4 @@
-"""Tests for Portable & Private App Maps, Focus-Change UIA Prefetch, and UIA-Only Replay."""
+"""Tests for BRIEF-20 #2 Portable & Private App Maps, Focus-Change UIA Prefetch, and UIA-Only Replay."""
 from __future__ import annotations
 
 import asyncio

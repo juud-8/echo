@@ -1,4 +1,4 @@
-"""Live regression tests: raw() non-pointer speed, prefetched AX reuse,
+"""Round 3 regression tests: raw() non-pointer speed, prefetched AX reuse,
 patch-level grounder freshness on animated screens, parallel drag resolution,
 lookahead timeout-without-double-AX, and tip safety/length."""
 

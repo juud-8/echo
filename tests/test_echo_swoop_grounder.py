@@ -86,5 +86,5 @@ def test_minicpm_zoom_gate_and_native_projection():
             x, y, w, h = rects[0]
             assert point == (round(x + 0.0005 * w), round(y + 0.9995 * h))
             assert seen[1]["lora"] == seen[0]["lora"]
-            # the close-up asks exactly what training asks: no "zoomed view" wording
+            # the close-up asks exactly what training asks (REPORT-14): no "zoomed view" wording
             assert seen[1]["messages"][0]["content"][1]["text"] == seen[0]["messages"][0]["content"][1]["text"]

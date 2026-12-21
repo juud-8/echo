@@ -1,4 +1,4 @@
-"""Unit tests for : whole-task streaming plans & UIA-first resolution."""
+"""Unit tests for BRIEF-19 Day Round 5: whole-task streaming plans & UIA-first resolution."""
 
 from __future__ import annotations
 

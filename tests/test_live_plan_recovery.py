@@ -1,4 +1,4 @@
-"""Regression tests for refused planner lines and
+"""Regression tests for BRIEF-16 items 1 & 2: refused planner lines and
 unconfirmed-input guards must become planner feedback for a fresh re-plan,
 never terminating the task."""
 
@@ -69,7 +69,7 @@ def _make_agent(live_act, *, cands=None, caps=()):
 
 
 def test_refused_raw_coordinates_becomes_planner_feedback_not_task_failure(monkeypatch):
-    """a refused raw-coordinate click
+    """BRIEF-16 #1 (explorer_undo_rename 03:21): a refused raw-coordinate click
     must be fed back to the planner to re-plan, never ending the task."""
     monkeypatch.setenv("ECHO_PLAN_CLOUD", "always")
     monkeypatch.setenv("ECHO_PLAN_STREAM", "0")
@@ -112,7 +112,7 @@ def test_refused_raw_coordinates_becomes_planner_feedback_not_task_failure(monke
 
 
 def test_unconfirmed_input_guard_blocks_resend_and_continues_with_fresh_look(monkeypatch):
-    """Previous input unconfirmed must still refuse to
+    """BRIEF-16 #2 (sort 03:24): Previous input unconfirmed must still refuse to
     resend the same click, but continue with a fresh look instead of stopping."""
     monkeypatch.setenv("ECHO_PLAN_CLOUD", "always")
     monkeypatch.setenv("ECHO_PLAN_STREAM", "0")

@@ -195,7 +195,7 @@ def test_plan_cloud_step_and_loop_guards():
 
 
 def test_instant_command_runs_through_act_without_the_planner():
-    # "scroll down" on the glasses must not wait for a cloud plan.
+    # BRIEF-13: "scroll down" on the glasses must not wait for a cloud plan.
     from types import SimpleNamespace
 
     from freefall.capture.ring import FrameRing

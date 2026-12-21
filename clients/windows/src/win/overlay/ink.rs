@@ -145,7 +145,9 @@ fn canvas(w: i32, h: i32) -> Result<(HWND, Surface), String> {
             None,
         )
         .map_err(|e| e.to_string())?;
-        if let Err(e) = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) {
+        // Demo recordings only (ECHO_SHOW_OVERLAY_IN_CAPTURE=1): notes show in captures.
+        if crate::win::overlay::show_overlay_in_capture() {
+        } else if let Err(e) = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) {
             let _ = DestroyWindow(hwnd);
             return Err(e.to_string());
         }

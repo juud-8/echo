@@ -1,4 +1,4 @@
-"""Live regression tests: dual-frame before/after done verification,
+"""Round 4 regression tests: dual-frame before/after done verification,
 lookup trust prompt, and edited app tips safety/length."""
 
 import asyncio

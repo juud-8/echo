@@ -186,7 +186,7 @@ class Skills(AppStore):
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
             pass
         # Echo: learned recipes first, then the curated tips that share the
-        # most words with the request, so "add a marker"
+        # most words with the request (neon/REPORT-10), so "add a marker"
         # in Premiere gets the marker tips, not the first five.
         seeds = list(BUILTINS.get(app, ())) + list(APP_TIPS.get(app, ()))
         words = set(re.findall(r"[a-z]{3,}", (request or "").lower())) - STOP

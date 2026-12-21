@@ -1,4 +1,4 @@
-"""Regression tests for reliability and latency improvements."""
+"""Regression tests for Round 5 reliability and latency improvements."""
 
 import asyncio
 from io import BytesIO
@@ -122,6 +122,11 @@ def test_run_plan_lines_splits_dialog_and_context_menu_chunks():
             return None
 
         agent.wait_voice = _wait_voice
+
+        async def _clean(*_a, **_k):
+            return True  # the local after-open check sees the app's window
+
+        agent._opened_cleanly = _clean
         recorded_chunks = []
 
         async def _fake_run_lines(chunk, *args, **kwargs):

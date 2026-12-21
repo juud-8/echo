@@ -1,4 +1,4 @@
-"""Regression tests for avoidable delays in Local Live
+"""Regression tests for BRIEF-16 item 4: avoidable delays in Local Live
 (unused frame streaming/wait, lookahead settled alignment, inter-chunk
 heartbeat wait, Resolver redundant AX poll, and done-check settled frame)."""
 

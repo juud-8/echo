@@ -1,4 +1,4 @@
-"""Regression tests for fixes: VS Code untitled title normalization,
+"""Regression tests for Round 6 fixes: VS Code untitled title normalization,
 UWP ApplicationFrameHost key_guard handoff, and last-line chunk settle tracking."""
 
 import asyncio

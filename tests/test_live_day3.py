@@ -1,4 +1,4 @@
-"""Unit tests for speed optimizations."""
+"""Unit tests for BRIEF-19 Day Round 3 speed optimizations."""
 
 from __future__ import annotations
 

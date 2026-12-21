@@ -49,7 +49,7 @@ const NAMED: &[(&str, u16)] = &[
     // Echo: lines reach the client as written, and on Windows "Delete" is
     // the Del key (the brain's gate already reads `press delete` as
     // forwarddelete here). Mapping it to Backspace made "delete this
-    // file" go back a folder in File Explorer.
+    // file" go back a folder in File Explorer (Neon REPORT-10).
     ("delete", 0x2E),
     ("del", 0x2E),
     ("backspace", 0x08),

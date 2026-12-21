@@ -563,6 +563,8 @@ fn run_serve<T: Transport>(
                 }
                 "stop" => match &task {
                     Some(id) if !id.is_null() => c.dismiss_task(&id.clone())?,
+                    // Echo: a spoken task has no task id; the brain stops Live's work.
+                    _ if live => c.dismiss_task(&json!("live"))?,
                     _ => emit(json!({"ev": "error", "message": "no task running"})),
                 },
                 "confirm" => {

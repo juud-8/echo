@@ -1,4 +1,4 @@
-"""Tests for adaptive voice end-of-turn & focus-prefetch invalidation."""
+"""Tests for BRIEF-20 #8 adaptive voice end-of-turn & focus-prefetch invalidation."""
 from __future__ import annotations
 
 import array

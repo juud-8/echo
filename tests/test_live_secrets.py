@@ -7,8 +7,8 @@ def setup_function():
 
 
 def test_a_given_password_is_kept_out_of_the_request():
-    out = secrets.capture('log into my site, the password is "hunter 2" and the user is alice')
-    assert out == "log into my site, the password is {{password}} and the user is alice"
+    out = secrets.capture('log into my site, the password is "hunter 2" and the user is diego')
+    assert out == "log into my site, the password is {{password}} and the user is diego"
     assert secrets.STORE == {"password": "hunter 2"}
     assert secrets.capture("la contraseña es Abc123!.") == "la contraseña es {{password}}"
     assert secrets.STORE["password"] == "Abc123!"

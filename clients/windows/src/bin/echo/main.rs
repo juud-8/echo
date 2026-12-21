@@ -17,6 +17,8 @@ mod menu;
 #[cfg(windows)]
 #[cfg(windows)]
 mod store;
+#[cfg(windows)]
+mod tour;
 
 #[cfg(windows)]
 fn main() {
@@ -26,6 +28,15 @@ fn main() {
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
     use windows::core::w;
 
+    // `Echo.exe --tour-preview DIR`: draw the welcome tour's steps to PNGs and exit.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--tour-preview") {
+        let dir = std::path::PathBuf::from(args.get(i + 1).cloned().unwrap_or_else(|| ".".into()));
+        if let Err(e) = tour::preview(&dir) {
+            store::log(&format!("tour preview: {e}"));
+        }
+        return;
+    }
     // Started with Windows: the bar keeps the place and visibility it had.
     // Started by the user (shortcut, Start menu): it shows.
     let at_login = std::env::args().any(|a| a == "--autostart");

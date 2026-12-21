@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import os
+import re
 from typing import AsyncIterator, Sequence
 
 from .. import instant as _instant
@@ -38,8 +39,17 @@ _SELF_CTRL_PATTERNS: list[tuple[str, str]] = [
     ("stop_live", r"^(?:please\s+)?(?:stop\s+listening|pause\s+listening|turn\s+off\s+live|go\s+to\s+sleep|deja\s+de\s+escuchar)(?:\s+please)?[.!]*$"),
     ("mute_voice", r"^(?:please\s+)?(?:be\s+quiet|quiet|mute\s+yourself|shut\s+up|stop\s+talking|don'?t\s+talk|c[aá]llate|silencio)(?:\s+please)?[.!]*$"),
     ("unmute_voice", r"^(?:please\s+)?(?:unmute\s+yourself|unmute\s+echo|speak\s+again|talk\s+to\s+me)(?:\s+please)?[.!]*$"),
+    ("update_echo", r"^(?:hey\s+echo[,.]?\s+)?(?:please\s+|can\s+you\s+|could\s+you\s+|go\s+ahead\s+and\s+)?(?:update\s+(?:yourself|echo)(?:\s+for\s+me)?|(?:check|look|search)\s+(?:for\s+)?(?:an?\s+|any\s+)?(?:new\s+)?updates?\s+for\s+(?:echo|yourself)|(?:are\s+there|is\s+there|do\s+you\s+have)\s+(?:an?\s+|any\s+)?(?:new\s+)?(?:updates?|versions?)\s+(?:for|of)\s+(?:you|echo)|(?:is\s+there\s+)?a\s+new(?:er)?\s+version\s+of\s+(?:you|echo)|actual[ií]zate|actualiza\s+echo)(?:\s+please)?[.!?]*$"),
     ("clear_ui", r"^(?:please\s+)?(?:clear\s+(?:that|it|the\s+bubble|the\s+screen|the\s+notes?|notes?)|dismiss(?:\s+that)?|quita\s+eso|borra\s+eso)(?:\s+please)?[.!]*$"),
 ]
+
+
+# Teaching requests: open the place AND point at the thing, so never an instant open.
+_SHOW_ME = re.compile(
+    r"\b(?:show\s+me|where\s+(?:is|are|do|can|to)|point\s+(?:at|to)|how\s+(?:do|can|would)\s+i|teach\s+me|"
+    r"guide\s+me|walk\s+me|mu[eé]strame|d[oó]nde\s+(?:est[aá]|se)|c[oó]mo\s+(?:se|puedo))\b",
+    re.I,
+)
 
 
 def classify_self_control(text: str) -> str | None:
@@ -81,11 +91,11 @@ class Vad:
     # speech started a quieter bar keeps a soft last syllable in it.
     END_MS, PRE_MS, MIN_MS, MAX_MS = 600, 300, 250, 30_000
     START_RMS, KEEP_RMS = 450.0, 300.0
-    # Echo: after this much quiet, what was said so far is
+    # Echo (BRIEF-13/20 #8): after this much quiet, what was said so far is
     # transcribed at once (adapted from RealtimeSTT early silence preview);
     # the early transcript also tunes `end_ms` (360 ms complete vs 850 ms hold).
     EARLY_MS = 180
-    # Echo: rolling partial snapshots during longer continuous speech.
+    # Echo (BRIEF-15): rolling partial snapshots during longer continuous speech.
     PARTIAL_START_MS = 700
     PARTIAL_STEP_MS = 400
 
@@ -295,7 +305,7 @@ class LocalLiveBackend:
     def _early_step(self, pcm: bytes, rate: int, floor: float, was: bool, utterance) -> None:
         """Echo: start transcribing in the pause before the utterance ends;
         any sound after it (even a quiet last word) throws that run away.
-        Echo: also dispatch complete stable clauses speculatively
+        Echo (BRIEF-15): also dispatch complete stable clauses speculatively
         while the user is still speaking (reversible steps only)."""
         v = self.vad
         gen = self._clauses.generation
@@ -423,6 +433,8 @@ class LocalLiveBackend:
 
     def _instant_reversible_lines(self, clause: str) -> tuple[list[str], str] | None:
         """Instant reversible prefix (open app/folder, scroll, safe nav key)."""
+        if _SHOW_ME.search(clause):
+            return None
         try:
             from .. import instant
 
@@ -671,13 +683,15 @@ class LocalLiveBackend:
         self._goal, self._tries, self._busy = goal, 0, True
         lines = self._instant_lines(goal)
         if lines:
-            # Echo: "scroll down", "press escape", "open Spotify" run
+            # Echo (BRIEF-13): "scroll down", "press escape", "open Spotify" run
             # at once through act (same gates), without the cloud planner.
             await self._call("act", {"lines": lines})
             return
         await self._call("operate", {"goal": goal})
 
     def _instant_lines(self, goal: str) -> list[str] | None:
+        if _SHOW_ME.search(goal):
+            return None  # "show me where X is": the planner points at it (note.show)
         try:
             from .. import instant
 
@@ -739,6 +753,10 @@ class LocalLiveBackend:
                 self.host._screen_notes.clear()
             await self._q.put(LiveEvent("turn_complete"))
             return
+        if action == "update_echo":
+            # The Echo app (bridge) checks GitHub and installs; nothing on screen to do here.
+            await self._q.put(LiveEvent("turn_complete"))
+            return
         if action in ("show_bar", "stop_live"):
             if s is not None:
                 try:
@@ -786,6 +804,11 @@ class LocalLiveBackend:
             return
         if phase == "act":
             error = str(result.get("error") or "")
+            if result.get("replan") and self._busy:
+                # Stopped part way (e.g. a popup after an open): the planner looks
+                # at the screen and finishes it. Never "Done." for lines that did not run.
+                await self._call("operate", {"goal": self._goal})
+                return
             if result.get("ok"):
                 await self._say("Done.")
             elif error == "stopped by the user" or "denied" in error or not self._busy:
@@ -794,6 +817,15 @@ class LocalLiveBackend:
                 await self._call("operate", {"goal": self._goal})
             return
         if phase == "operate":
+            from .owl_plan import UPDATE_MARK
+
+            if UPDATE_MARK in summary:
+                # The planner decided the user meant Echo itself: the Echo app updates
+                # (it watches for the mark); nothing to say or check on screen.
+                self._busy = False
+                await self._q.put(LiveEvent("transcript_out", text=UPDATE_MARK))
+                await self._q.put(LiveEvent("turn_complete"))
+                return
             if result.get("ok") and result.get("answered"):
                 await self._say(summary or "Done.")
                 return

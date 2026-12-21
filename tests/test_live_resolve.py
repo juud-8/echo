@@ -15,7 +15,7 @@ def test_echo_windows_role_names_match_like_mac_ones():
 
 
 def test_windows_web_page_button_beats_browser_chrome_after_role_mapping():
-    # "document" was renamed to AXTextArea before the in-page check,
+    # BRIEF-13: "document" was renamed to AXTextArea before the in-page check,
     # so Edge's own toolbar "Sign in" could win over the page's Sign in.
     from freefall.live.resolve import mac_roles, match_ax
 
@@ -29,7 +29,7 @@ def test_windows_web_page_button_beats_browser_chrome_after_role_mapping():
 
 
 def test_plan_prefetch_reused_only_while_the_screen_is_unchanged():
-    # the plan step's AX table saves the first lookup a second query.
+    # BRIEF-13: the plan step's AX table saves the first lookup a second query.
     import asyncio
 
     from freefall.capture.ring import FrameRing

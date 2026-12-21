@@ -1,4 +1,4 @@
-"""Tests for local UserProfile facts and pre-send formatting verification gate."""
+"""Tests for Day 21: local UserProfile facts and pre-send formatting verification gate."""
 from __future__ import annotations
 
 from freefall.live.agent import _defer_unverified_send
