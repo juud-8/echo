@@ -104,3 +104,20 @@ async def read_front(timeout_s: float = 8.0, limit: int | None = MAX_CHARS) -> t
     if text == "NO_TEXT":
         return title, "this window does not share its text; read it from the screen instead"
     return title, text
+
+
+NOTHING = ("no readable page", "this window does not share", "the page took")
+LOADING_S = 0.7
+
+
+async def read_loaded(query: str = "") -> tuple[str, str]:
+    """The whole text of the page in front. A page that just opened may share
+    no text yet, or only its top, so nothing found means one more look
+    (tests/desktop, 2026-12-22: Echo answered without having read the page)."""
+    title, text = await read_front(limit=None)
+    if text.startswith(NOTHING[0]) or (query and not text.startswith(NOTHING) and find(text, query).startswith(f'"{query}" is not')):
+        await asyncio.sleep(LOADING_S)
+        later = await read_front(limit=None)
+        if not later[1].startswith(NOTHING):
+            return later
+    return title, text

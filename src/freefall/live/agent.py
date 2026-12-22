@@ -3943,14 +3943,14 @@ class LiveAgent:
                             return {**res, "done": done_all}
                         pending = []
                     if rm := re.fullmatch(r"""\s*read(?:\s+["'“]?(.*?)["'”]?)?\s*""", ln, re.I):
-                        from .pagetext import find, part, read_front
+                        from .pagetext import NOTHING, find, part, read_loaded
 
                         if hasattr(self.s, "label"):
                             await self.s.label("Working", "Reading the page")
-                        title, whole = await read_front(limit=None)
                         query = (rm.group(1) or "").strip()
+                        title, whole = await read_loaded(query)
                         pos = getattr(self, "_read_pos", None) or {}
-                        if whole.startswith(("no readable page", "this window does not share", "the page took")):
+                        if whole.startswith(NOTHING):
                             text = whole
                         elif query:
                             text = find(whole, query)
