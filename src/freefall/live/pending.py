@@ -128,3 +128,20 @@ class PendingLine(list):
             if not same_patch(hit.source, latest, x, y):
                 return "Live target changed"
         return None
+
+
+class PressLine(PendingLine):
+    """`press #N` right after a click on that element did nothing. Its id counts only in the
+    table it was found in, and it never asks: what needs a yes is not pressed twice."""
+
+    never_ask = True
+
+    def __init__(self, line, agent, job_id, front, frame, targets, table):
+        super().__init__(line, agent, job_id, front, frame, targets)
+        self.table = table
+
+    async def check(self):
+        problem = await super().check()
+        if not problem and self.agent.resolver.elements.latest is not self.table:
+            return "Live element table changed"
+        return problem

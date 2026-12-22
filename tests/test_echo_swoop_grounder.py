@@ -1,5 +1,6 @@
 """Echo: our trained click models (Swooplet, MiniCPM + click LoRA) as Live grounders."""
 import asyncio
+import json
 import io
 
 import httpx
@@ -38,10 +39,21 @@ def test_swooplet_answer_and_close_up_map_to_screen_pixels():
 
 def test_minicpm_turns_its_click_lora_on_for_this_request_only():
     seen = []
-    p = asyncio.run(SwoopGrounder("minicpm:http://x:1/v1", transport=transport(seen), zoom=False).locate("Save button", frame()))
+    answer = transport(seen).handler
+    adapters = [[], [{"id": 0, "scale": 0.0}]]  # first a merged model, then the server with the LoRA
+
+    def handle(req):
+        return httpx.Response(200, json=adapters[0]) if req.url.path.endswith("/lora-adapters") else answer(req)
+
+    g = SwoopGrounder("minicpm:http://x:1/v1", transport=httpx.MockTransport(handle), zoom=False)
+    asyncio.run(g.locate("Save button", frame()))
+    assert "lora" not in json.loads(seen[-1].content)
+    seen.clear()
+    adapters.pop(0)
+    p = asyncio.run(g.locate("Save button", frame()))
     assert p is not None and abs(p[0] - 961) <= 1 and abs(p[1] - 271) <= 1
-    bodies = [r.content for r in seen]
-    assert any(b'"lora": [{"id": 0, "scale": 1.0}]' in b or b'"lora":[{"id":0,"scale":1.0}]' in b for b in bodies)
+    asked = [r for r in seen if r.url.path.endswith("/chat/completions")]  # the first request may list the adapters
+    assert asked and all(json.loads(r.content)["lora"] == [{"id": 0, "scale": 1.0}] for r in asked)
 
 
 def test_no_answer_is_none():

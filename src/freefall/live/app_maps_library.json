@@ -111,7 +111,7 @@
       "win_lang": "en-US",
       "routes": [
         "Save image: press ctrl+s > press alt+n > type %USERPROFILE%\\...\\drawing.png > click @\"Save\"",
-        "Resize/Skew: press ctrl+w"
+        "Resize/Skew: click @\"Resize and skew\""
       ],
       "controls": [
         {"role": "AXButton", "name": "Save"},

@@ -70,8 +70,9 @@ pub fn hide_cursor_during_demo() -> bool {
 }
 
 /// How long the Windows cursor stays hidden after a batch of clicks, waiting
-/// for the next one (the brain flips to Listening and back to Working in ~0.3 s).
-const BETWEEN_STEPS_S: f64 = 1.5;
+/// for the next one: the brain says Listening while the planner thinks (up to
+/// ~5 s). The end of the task, a pause, or the user moving the mouse shows it at once.
+const BETWEEN_STEPS_S: f64 = 8.0;
 
 static CURSOR_HIDDEN: AtomicBool = AtomicBool::new(false);
 
@@ -95,7 +96,10 @@ impl DemoCursorGuard {
     }
 
     fn set_hidden(&mut self, hide: bool) {
-        if hide == self.hidden {
+        // `restore_system_cursors` can run on another thread (a pause, a label):
+        // trust the global, or this guard thinks the cursor is still hidden and
+        // never hides it again (2026-12-21: the Windows cursor stayed visible).
+        if hide == self.hidden && hide == CURSOR_HIDDEN.load(Ordering::Acquire) {
             return;
         }
         if hide {
@@ -104,6 +108,7 @@ impl DemoCursorGuard {
             }
         } else {
             restore_system_cursors();
+            mag_cursor(true); // again on this thread, in case the other one's call failed
             self.hidden = false;
         }
     }
@@ -114,6 +119,20 @@ impl Drop for DemoCursorGuard {
         if self.hidden || CURSOR_HIDDEN.load(Ordering::Acquire) {
             restore_system_cursors();
             self.hidden = false;
+        }
+    }
+}
+
+/// Hide or show the cursor for every app. Swapping the system cursors misses programs that draw
+/// their own (the Photoshop and Paint canvases: 2026-12-21, the cursor sat there for 3-12 s).
+/// Windows shows it again by itself if this process ends.
+fn mag_cursor(show: bool) {
+    use windows::Win32::UI::Magnification::{MagInitialize, MagShowSystemCursor};
+    static READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    // SAFETY: plain calls; loaded once and kept for the life of the process.
+    unsafe {
+        if *READY.get_or_init(|| MagInitialize().as_bool()) {
+            let _ = MagShowSystemCursor(show);
         }
     }
 }
@@ -173,6 +192,7 @@ fn hide_system_cursors() -> bool {
         }
         let _ = DestroyCursor(blank);
         if ok {
+            mag_cursor(false); // before the flag: a restore from another thread must see it to undo
             CURSOR_HIDDEN.store(true, Ordering::Release);
         }
         ok
@@ -185,6 +205,7 @@ pub fn restore_system_cursors() {
     if !CURSOR_HIDDEN.swap(false, Ordering::AcqRel) {
         return;
     }
+    mag_cursor(true);
     // SAFETY: restores the user's configured Windows cursor scheme.
     unsafe {
         let _ = SystemParametersInfoW(SPI_SETCURSORS, 0, None, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
@@ -260,9 +281,11 @@ pub struct Flight {
     pub t0: f64,
 }
 
-/// The macOS "fast" glide (Settings > Drawings), the closest to an instant
-/// click while still showing where it goes.
-const SPEED: f64 = 1.6;
+/// Seconds a flight takes. The click waits for the landing (`fly_to` returns
+/// this), so it is quick: the real pointer never gets there first.
+fn flight_secs(pts: f64) -> f64 {
+    (pts / 5000.0).clamp(0.12, 0.22)
+}
 
 impl Flight {
     /// `k`: pixels per point, so distances follow the macOS numbers.
@@ -280,7 +303,7 @@ impl Flight {
             start: s,
             control: (mid.0 + n.0 * lift, mid.1 + n.1 * lift),
             end: t,
-            duration: (pts / 900.0).clamp(0.55, 1.2) / SPEED,
+            duration: flight_secs(pts),
             t0: now,
         }
     }
@@ -453,6 +476,8 @@ pub struct Model {
     pub tip: (f64, f64),
     velocity: (f64, f64),
     pub flight: Option<Flight>,
+    /// The task ended: the Windows cursor comes back at once.
+    ended: bool,
     ripple: Option<((f64, f64), f64)>,
     burst: Option<f64>,
     /// `(text, start_t, persistent)`: questions stay until replaced (never auto-fade);
@@ -506,6 +531,7 @@ impl Model {
             tip: (0.0, 0.0),
             velocity: (0.0, 0.0),
             flight: None,
+            ended: true,
             ripple: None,
             burst: None,
             bubble: None,
@@ -682,13 +708,19 @@ impl Model {
         }
         if let Some((_, _, persistent)) = &self.bubble {
             if *persistent {
+                self.ended = true;
                 return; // Never dismiss a question that is waiting on the user
             }
             let until = now + 6.0;
             self.bubble_expire_at = Some(until);
             self.hide_at = Some(until + 0.45);
+            // Not working any more: the Windows cursor comes back while the answer shows.
+            self.state = State::Idle;
+            self.text.clear();
+            self.ended = true;
             return;
         }
+        self.ended = true;
         if ok {
             self.set(State::Done, "Done".into(), now);
         } else {
@@ -1293,6 +1325,7 @@ fn run(rx: Receiver<Msg>, done: Sender<()>) {
     let mut model = Model::new(k);
     let mut visible = false;
     let mut quitting = false;
+    let mut acted = false; // Echo did something in this task: only then the cursor is hidden
     let mut last = 0.0;
     let mut last_topmost_assert = 0.0;
     let mut prev_tip = (f64::NAN, f64::NAN);
@@ -1300,6 +1333,7 @@ fn run(rx: Receiver<Msg>, done: Sender<()>) {
     // every batch of clicks (then Working again for the next look); showing the
     // real cursor in that gap made it flash on whatever Echo's arrow hovered.
     let mut last_busy = f64::NEG_INFINITY;
+    let mut rest: Option<(f64, f64)> = None;
     loop {
         let frame_start = Instant::now();
         // SAFETY: this thread's message queue.
@@ -1400,9 +1434,27 @@ fn run(rx: Receiver<Msg>, done: Sender<()>) {
                 if busy {
                     last_busy = t;
                 }
+                if matches!(model.state, State::Working | State::Thinking) {
+                    model.ended = false; // a new task, not a parking flight
+                }
+                // Until its first step the cursor is the user's (they just clicked Send).
+                if model.ended {
+                    acted = false;
+                } else if model.state == State::Working || model.flight.is_some() {
+                    acted = true;
+                }
                 // A takeover (Paused) or the end of a task brings it back at once.
-                let between_steps = model.state == State::Idle && t - last_busy < BETWEEN_STEPS_S;
-                let want_hidden = visible && (busy || between_steps);
+                let at = pointer();
+                if busy {
+                    rest = None;
+                } else {
+                    let r = *rest.get_or_insert(at); // where Echo's last step left it
+                    if (at.0 - r.0).hypot(at.1 - r.1) > 3.0 {
+                        last_busy = f64::NEG_INFINITY; // the user moved it: theirs again
+                    }
+                }
+                let between_steps = !model.ended && model.state == State::Idle && t - last_busy < BETWEEN_STEPS_S;
+                let want_hidden = visible && acted && !quitting && !model.ended && (busy || between_steps);
                 cursor_guard.set_hidden(want_hidden);
                 // Guard against Explorer/shell resetting system cursors mid-act:
                 // verify CURSORINFO stays valid without churning SPI_SETCURSORS.
@@ -1458,6 +1510,8 @@ fn run(rx: Receiver<Msg>, done: Sender<()>) {
 pub struct WinOverlay {
     tx: Sender<Msg>,
     done: Receiver<()>,
+    /// Where the last flight went, to time the next one.
+    last: Option<(f64, f64)>,
 }
 
 impl WinOverlay {
@@ -1480,7 +1534,7 @@ impl WinOverlay {
                 run(rx, done_tx)
             })
             .map_err(|e| format!("companion: no thread ({e})"))?;
-        Ok(WinOverlay { tx, done })
+        Ok(WinOverlay { tx, done, last: None })
     }
 }
 
@@ -1495,13 +1549,24 @@ impl Overlay for WinOverlay {
         let _ = self.tx.send(Msg::Clear);
     }
     fn label(&mut self, label: &str, detail: Option<&str>) {
-        if !matches!(State::from_label(label), State::Working | State::Thinking) {
+        // "Listening" (Idle) comes after every batch: the drawing thread keeps the
+        // Windows cursor hidden between steps. A pause or a question shows it now.
+        if !matches!(State::from_label(label), State::Working | State::Thinking | State::Idle) {
             restore_system_cursors();
         }
         let _ = self.tx.send(Msg::Label(label.into(), detail.map(Into::into)));
     }
-    fn fly_to(&mut self, x: f64, y: f64) {
-        let _ = self.tx.send(Msg::Fly(x, y));
+    fn fly_to(&mut self, x: f64, y: f64) -> Duration {
+        if self.tx.send(Msg::Fly(x, y)).is_err() {
+            return Duration::ZERO;
+        }
+        let from = self.last.replace((x, y));
+        // Pixels, not points: on a scaled display this only rounds up.
+        let far = from.map_or(f64::INFINITY, |(a, b)| (x - a).hypot(y - b));
+        if far < 4.0 {
+            return Duration::ZERO; // already there
+        }
+        Duration::from_secs_f64(flight_secs(far))
     }
     fn say(&mut self, text: &str) {
         let _ = self.tx.send(Msg::Say(text.into()));
@@ -1589,7 +1654,7 @@ mod tests {
     fn a_flight_arcs_up_and_lands_on_the_target() {
         let f = Flight::plan((100.0, 500.0), (900.0, 500.0), 0.0, 1.0);
         assert!(f.control.1 < 500.0, "bows up the screen");
-        assert!((0.34..=0.76).contains(&f.duration), "{}", f.duration);
+        assert!((0.12..=0.22).contains(&f.duration), "{}", f.duration);
         assert_eq!(f.pose(f.duration).0, (900.0, 500.0));
         assert!(f.pose(f.duration / 2.0).0.1 < 500.0);
         assert!(!f.trail(f.duration / 2.0).is_empty());

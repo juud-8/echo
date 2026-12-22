@@ -28,14 +28,21 @@ def _v(s: str) -> tuple:
     return tuple(int(p) if p.isdigit() else 0 for p in s.lstrip("vV").split("."))
 
 
+# Dev only (never in the public copy): a local fake release, to watch the update
+# card end to end without installing anything.
+TEST_API = os.environ.get("ECHO_UPDATE_TEST_API", "")
+
+
 def installed() -> bool:
     """True when Echo runs from the installer's folder (not a source checkout)."""
+    if TEST_API:
+        return True
     base = Path(os.environ.get("LOCALAPPDATA", "")) / "Echo"
     return HERE.parent.resolve() == base.resolve() and (base / "unins000.exe").is_file()
 
 
 def latest() -> tuple[str, str | None]:
-    req = urllib.request.Request(API, headers={"Accept": "application/vnd.github+json", "User-Agent": "echo-updater"})
+    req = urllib.request.Request(TEST_API or API, headers={"Accept": "application/vnd.github+json", "User-Agent": "echo-updater"})
     with urllib.request.urlopen(req, timeout=15) as r:
         rel = json.load(r)
     url = next((a["browser_download_url"] for a in rel.get("assets", []) if a.get("name") == "EchoSetup.exe"), None)
@@ -61,9 +68,13 @@ def download(url: str, on_progress: Callable[[int], None]) -> Path:
             if pct != last:
                 last = pct
                 on_progress(pct)
+    if size and done < size:
+        raise OSError("the update did not download completely")
     return dest
 
 
 def run_installer(path: Path) -> None:
+    if TEST_API:
+        return
     subprocess.Popen([str(path), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],
                      creationflags=0x00000008 | 0x00000200)  # detached, own process group

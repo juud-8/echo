@@ -1,9 +1,9 @@
 ; Echo Windows Installer (Inno Setup 6)
 ; Per-user install (no administrator rights required), Start Menu & Desktop shortcuts,
-; clean uninstaller, and First-Run Setup Wizard (DPAPI API keys + Echo Vision 1 & Kokoro download).
+; clean uninstaller, and no setup wizard: Echo's welcome tour offers the vision model and the API key.
 
 #define MyAppName "Echo"
-#define MyAppVersion "1.0.3"
+#define MyAppVersion "1.0.4"
 #define MyAppPublisher "Echo"
 #define MyAppExeName "Echo.exe"
 

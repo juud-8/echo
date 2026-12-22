@@ -38,6 +38,8 @@ RISKY = re.compile(
 # these; a name that is itself risky ("Cancel subscription") still asks.
 BACKS_OUT = re.compile(
     r"^(cancel|no|not now|don['’]?t\b.*|keep\b.*|close|back|dismiss|never mind|"
+    # Echo: a pop-up's opt-out (a plain "Decline" can answer an invite, so it still asks).
+    r"no,? thanks?|no thank you|maybe later|not interested|reject all|"
     r"cancelar|cerrar|no|annuler|fermer|non|abbrechen|schließen|nein|fechar|não|"
     r"отмена|отменить|закрыть|нет|إلغاء|الغاء|إغلاق|اغلاق|لا|रद्द करें|रद्द|बंद करें|नहीं|"
     r"取消|关闭|關閉|否|キャンセル|閉じる|いいえ|취소|닫기|아니요|아니오)$",

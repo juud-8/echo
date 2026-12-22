@@ -23,9 +23,10 @@ use windows::Win32::UI::Accessibility::{
     IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Subtree, UIA_AutomationIdPropertyId,
     UIA_BoundingRectanglePropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId,
     UIA_HelpTextPropertyId, UIA_InvokePatternId, UIA_IsDialogPropertyId, UIA_IsEnabledPropertyId,
-    UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_LegacyIAccessiblePatternId, UIA_NamePropertyId,
-    UIA_PROPERTY_ID, UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
-    UIA_WindowIsModalPropertyId,
+    UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_IsSelectionItemPatternAvailablePropertyId,
+    UIA_IsTogglePatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId, UIA_NamePropertyId, UIA_PROPERTY_ID,
+    UIA_ProcessIdPropertyId, UIA_SelectionItemIsSelectedPropertyId, UIA_SelectionItemPatternId, UIA_TogglePatternId,
+    UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId, UIA_WindowIsModalPropertyId,
 };
 use windows::core::BSTR;
 
@@ -47,6 +48,10 @@ const _: () = {
     assert!(UIA_ClassNamePropertyId.0 == property::CLASS_NAME);
     assert!(UIA_WindowIsModalPropertyId.0 == property::WINDOW_IS_MODAL);
     assert!(UIA_IsDialogPropertyId.0 == property::IS_DIALOG);
+    assert!(UIA_IsTogglePatternAvailablePropertyId.0 == property::HAS_TOGGLE);
+    assert!(UIA_ToggleToggleStatePropertyId.0 == property::TOGGLE_STATE);
+    assert!(UIA_IsSelectionItemPatternAvailablePropertyId.0 == property::HAS_SELECTION_ITEM);
+    assert!(UIA_SelectionItemIsSelectedPropertyId.0 == property::IS_SELECTED);
 };
 
 /// Bounds of one read, so a huge app cannot stall the session.
@@ -89,6 +94,9 @@ impl WinAx {
             }
             for id in property::DIALOG {
                 // An older system refuses IsDialog: the others still tell a dialog.
+                let _ = cache.AddProperty(UIA_PROPERTY_ID(id));
+            }
+            for id in property::STATE {
                 let _ = cache.AddProperty(UIA_PROPERTY_ID(id));
             }
             cache.SetTreeScope(TreeScope_Subtree).map_err(err("tree scope"))?;
@@ -154,6 +162,15 @@ impl WinAx {
                 && let Ok(v) = p.CurrentValue()
             {
                 out.value = Some(uia::clip_value(&v.to_string()));
+            }
+            if out.value.is_none() && !offscreen && !is_password && !under_password {
+                let toggle = cached_bool(e, property::HAS_TOGGLE)
+                    .then(|| e.GetCachedPropertyValue(UIA_PROPERTY_ID(property::TOGGLE_STATE)).ok())
+                    .flatten()
+                    .and_then(|v| i32::try_from(&v).ok());
+                let selected =
+                    cached_bool(e, property::HAS_SELECTION_ITEM).then(|| cached_bool(e, property::IS_SELECTED));
+                out.value = uia::state_value(control_type, toggle, selected).map(Into::into);
             }
             if depth < MAX_DEPTH
                 && self.store.len() < MAX_NODES

@@ -63,6 +63,42 @@ pub enum UserEventKind {
     Scroll,
 }
 
+/// Echo: the clock of the user's events (`UserEvent::t`), in seconds. They can be handled late (the
+/// session waits while an app opens), so they are judged by when they happened.
+pub fn clock() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}
+
+/// Echo: the hand that just started the task (a click on a button, a note sent from the box)
+/// is still moving away. That is not the user taking over: moves count again once the mouse
+/// has rested, or after `HAND_MAX_S`.
+#[derive(Debug, Clone, Copy)]
+pub struct Hand {
+    began: f64,
+    moved: f64,
+}
+
+const HAND_FREE_S: f64 = 1.5;
+const HAND_REST_S: f64 = 0.4;
+const HAND_MAX_S: f64 = 5.0;
+
+impl Hand {
+    pub fn started(t: f64) -> Hand {
+        Hand { began: t, moved: t + HAND_FREE_S }
+    }
+
+    /// The mouse moved at `t`: is it still that same movement?
+    pub fn still_moving(&mut self, t: f64) -> bool {
+        if t - self.began > HAND_MAX_S || t - self.moved > HAND_REST_S {
+            self.began = f64::NEG_INFINITY; // over: from now on every move counts
+            return false;
+        }
+        self.moved = self.moved.max(t);
+        true
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UserEvent {
     pub kind: UserEventKind,
@@ -204,6 +240,23 @@ pub fn check_mode(session_mode: Mode, cmd_mode: Option<Mode>, drive_consent: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hand_that_started_the_task_is_not_a_takeover() {
+        // Clicked the button and moves away for two seconds, then rests.
+        let mut h = Hand::started(10.0);
+        for i in 0..20 {
+            assert!(h.still_moving(10.0 + f64::from(i) * 0.1));
+        }
+        assert!(!h.still_moving(12.6), "a new move after a rest takes over");
+        assert!(!h.still_moving(12.7), "and so does the rest of it");
+        // Never stops moving: it counts after five seconds.
+        let mut h = Hand::started(0.0);
+        assert!((0..50).all(|i| h.still_moving(f64::from(i) * 0.1)));
+        assert!(!h.still_moving(5.1));
+        // No move at first, one later: a takeover.
+        assert!(!Hand::started(0.0).still_moving(2.5));
+    }
 
     fn key(escape: bool, t: f64) -> UserEvent {
         UserEvent {

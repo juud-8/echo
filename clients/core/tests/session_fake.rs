@@ -1327,6 +1327,38 @@ fn the_companion_follows_the_task() {
     assert_eq!(&shown[2..], ["say Done for you", "finish true"]);
 }
 
+/// Echo: the click waits for the companion to land, and a user who takes the
+/// mouse during that wait stops it before anything is posted.
+#[test]
+fn a_click_waits_for_the_companion_and_a_takeover_stops_it() {
+    for takeover in [false, true] {
+        let (mut c, mut brain, h) = drive_session();
+        let o = fakes::FakeOverlay {
+            flight: Duration::from_millis(60),
+            ..Default::default()
+        };
+        c.set_overlay(Box::new(o.clone()));
+        if takeover {
+            c.set_user_monitor(monitor(vec![vec![], vec![CLICK]]));
+        }
+        brain.say("computer.commands", json!({"cmds": [cmd("c1", "click 10 20")]}));
+        let sent = std::time::Instant::now();
+        c.pump(T).unwrap();
+        assert!(h.posted.borrow().is_empty(), "nothing is posted before the landing");
+        while h.posted.borrow().is_empty() && sent.elapsed() < Duration::from_millis(400) {
+            c.pump(Duration::from_millis(10)).unwrap();
+        }
+        let flights = o.shown.borrow().iter().filter(|s| s.starts_with("fly")).count();
+        assert_eq!(flights, 1);
+        if takeover {
+            assert!(h.posted.borrow().is_empty(), "the user took the mouse: no click");
+        } else {
+            assert!(sent.elapsed() >= Duration::from_millis(60));
+            assert!(!h.posted.borrow().is_empty());
+        }
+    }
+}
+
 /// Echo: a full-screen session that acts sends the element table of the
 /// app in front, and its element lines act on that app; with no app known in
 /// front, no table goes out.
@@ -1480,6 +1512,25 @@ fn takeover_between_steps() {
 }
 
 #[test]
+fn the_hand_that_sent_the_request_does_not_pause_it() {
+    let (mut c, mut b, _) = session(Mode::Drive, false);
+    c.send_text("open notepad").unwrap();
+    b.say("computer.label.updated", json!({"label":"Thinking"}));
+    c.pump(T).unwrap();
+    let mut event = UserEvent {
+        kind: UserEventKind::MouseMove,
+        tag: 0,
+        t: 1.0,
+    };
+    for _ in 0..5 {
+        assert_eq!(c.on_user_event(event).unwrap(), Decision::Ignore);
+    }
+    // A click takes over at once, moving hand or not.
+    event.kind = UserEventKind::MouseDown;
+    assert_eq!(c.on_user_event(event).unwrap(), Decision::Interrupt);
+}
+
+#[test]
 fn guide_draws_commands_and_legacy_ink_and_escape_clears() {
     use freefall_client_core::overlay::{Ink, Overlay};
     use std::{cell::RefCell, rc::Rc};
@@ -1489,7 +1540,7 @@ fn guide_draws_commands_and_legacy_ink_and_escape_clears() {
             true
         }
         fn label(&mut self, _: &str, _: Option<&str>) {}
-        fn fly_to(&mut self, _: f64, _: f64) {
+        fn fly_to(&mut self, _: f64, _: f64) -> Duration {
             panic!()
         }
         fn say(&mut self, _: &str) {}

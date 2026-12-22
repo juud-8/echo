@@ -1,6 +1,6 @@
 # Credits, Licenses, and Third-Party Notices
 
-Echo is released under the **MIT License** (see [`LICENSE`](LICENSE)).
+Echo is released under the **MIT License** (see [`LICENSE`](LICENSE)). Licence texts of what ships with it are in [`licenses/`](licenses).
 
 **Built on [Freefall](https://github.com/walidboulanouar/freefall)** (`MIT License`, Copyright (c) 2026 Freefall contributors).
 
@@ -13,6 +13,7 @@ Echo is released under the **MIT License** (see [`LICENSE`](LICENSE)).
 | **Freefall** | [`walidboulanouar/freefall`](https://github.com/walidboulanouar/freefall) | **MIT** | Core session protocol, brain architecture, safety gate, and client foundation (`LICENSE` preserved verbatim). |
 | **Windows SendInput & Key Map** | [`aievolutionpl/Voice-control-agent`](https://github.com/aievolutionpl/Voice-control-agent) | **MIT** | Virtual-key table, extended keys, 65536-unit absolute pointer mapping, UTF-16 Unicode typing, and wheel range checks ported into `clients/windows/src/keys.rs`. |
 | **llama.cpp** | [`ggml-org/llama.cpp`](https://github.com/ggml-org/llama.cpp) | **MIT** | Local GGUF multimodal inference runtime (`llama-server`, Vulkan & CPU backends). Ships LLVM OpenMP runtime (`Apache-2.0 with LLVM Exception`). |
+| **sonora** | [`dignifiedquire/sonora`](https://github.com/dignifiedquire/sonora) (a Rust port of WebRTC audio processing) | **BSD-3-Clause** | Echo cancellation: takes the sound the PC plays out of the microphone. |
 | **onnx-asr / Parakeet v3** | NVIDIA (`nvidia/parakeet-tdt-0.6b-v3`) & [`istupakov/onnx-asr`](https://github.com/istupakov/onnx-asr) | **CC-BY-4.0** (model) / **MIT** (wrapper) | On-device CPU speech-to-text. |
 | **Kokoro-82M & kokoro-onnx** | Hexgrad (`hexgrad/Kokoro-82M`) & [`thewh1teagle/kokoro-onnx`](https://github.com/thewh1teagle/kokoro-onnx) | **Apache-2.0** (weights) / **MIT** (ONNX runtime wrapper) | Natural local English neural TTS on CPU (`onnxruntime`). |
 | **Misaki (`misaki[en]`)** | Hexgrad (`hexgrad/misaki`) | **Apache-2.0** | English dictionary G2P (`fallback=None`), avoiding GPL `espeak-ng` for English speech synthesis. |
@@ -29,15 +30,17 @@ Echo is released under the **MIT License** (see [`LICENSE`](LICENSE)).
 
 ## Adapted Patterns & Architectural References
 
-Specific real-time desktop-agent design patterns in `src/freefall/` were adapted from or inspired by the following open-source projects (clean-room Python/Rust implementations; no non-redistributable code copied):
+Specific real-time desktop-agent design patterns in `src/freefall/` were adapted from or inspired by the following open-source projects (written for Python/Rust; no non-redistributable code copied):
 
 - **`MiG-NJU/MiniSkydive`** (MIT) — partial-ASR instant prep, early-safe verbs, duplicate suppression, deferred irreversible execution (`early_start.py`, `instant.py`).
 - **`Steelman-Labs/open-skydive`** — sentence/clause boundary early dispatch and lookahead frame preparation (`early_start.py`, `lookahead.py`).
-- **`saadkamal/opensky`** — generation-gated speculative execution, focus/frame-fence sync, and preview prewarming (`early_start.py`, `lookahead.py`, `agent.py`).
+- **`saadkamal/opensky`** (MIT, notice in `licenses/opensky-MIT.txt`) — generation-gated speculative execution, focus/frame-fence sync, and preview prewarming (`early_start.py`, `lookahead.py`, `agent.py`).
 - **`sgl-project/sglang-omni`** (Apache-2.0) — fast-path routing and cancel-on-revision (`early_start.py`).
 - **`lymvista/DeskDive`** (MIT) — content-hashed visual grounding LRU cache and privacy/secret scrubbing for replay memory (`resolve.py`, `workflows.py`).
 - **`browser-use/workflow-use`** (MIT) — deterministic zero-LLM replay workflow conversion (`workflows.py`).
 - **`KoljaB/RealtimeSTT`** (MIT) — early silence preview before full end-of-turn (`local.py`).
+- **Benson** (MIT) — never type after a click that changed nothing (`agent.py`).
+- **localdive** (Apache-2.0) — counting "done" claims that are not true in benchmarks.
 - **`web-casa/divemakeup`** — `same_patch` pixel-drift tolerance check (`resolve.py`).
 - **Microsoft Windows Agent Arena** (MIT), **Microsoft UFO / UFO 2** (MIT), **Simular Agent S** (Apache-2.0), and **Mediar Terminator** (MIT) — benchmark references and hybrid UIA-first architectural inspiration.
 

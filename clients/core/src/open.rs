@@ -214,10 +214,35 @@ const NON_WEBSITE_NAMES: [&str; 26] = [
     "music", "videos", "recycle",
 ];
 
+/// Echo: programs people install. Not found means not installed, and their
+/// name with .com is often someone else's site (2026-12-21: 19 tabs of a
+/// kitchen-blender site), so the user is told instead.
+const DESKTOP_APPS: [&str; 34] = [
+    "blender", "gimp", "krita", "inkscape", "audacity", "handbrake", "obs", "vlc", "photoshop", "illustrator",
+    "indesign", "lightroom", "premiere", "aftereffects", "capcut", "davinci", "resolve", "filmora", "unity", "unreal",
+    "godot", "autocad", "solidworks", "sketchup", "freecad", "word", "excel", "powerpoint", "onenote", "vscode",
+    "cursor", "steam", "qbittorrent", "7zip",
+];
+
 /// Fallback URL when `name` is not an installed app or folder:
 /// 1) bare domain ("youtube.com"),
 /// 2) curated known website ("Gmail" -> "https://mail.google.com"),
 /// 3) single clean alphanumeric word ("Pinterest" -> "https://pinterest.com").
+/// Echo: a shortcut's app name without a trailing version or year:
+/// "Blender 5.2" -> "Blender", "Adobe Photoshop 2026" -> "Adobe Photoshop".
+pub fn shortcut_app_name(stem: &str) -> String {
+    let mut words: Vec<&str> = stem.split_whitespace().collect();
+    while words.len() > 1
+        && words.last().is_some_and(|w| {
+            let w = w.trim_start_matches(['v', 'V']).trim_matches(['(', ')']);
+            !w.is_empty() && w.chars().all(|c| c.is_ascii_digit() || c == '.')
+        })
+    {
+        words.pop();
+    }
+    words.join(" ")
+}
+
 pub fn website_fallback(name: &str) -> Option<String> {
     if let Some(url) = bare_web_address(name) {
         return Some(url);
@@ -233,7 +258,7 @@ pub fn website_fallback(name: &str) -> Option<String> {
         return None;
     }
     let low = clean.to_ascii_lowercase();
-    if NON_WEBSITE_NAMES.contains(&low.as_str()) {
+    if NON_WEBSITE_NAMES.contains(&low.as_str()) || DESKTOP_APPS.contains(&low.as_str()) {
         return None;
     }
     link_url(&format!("https://{low}.com")).ok().flatten()
@@ -602,7 +627,21 @@ mod tests {
         assert_eq!(website_fallback("Pinterest").as_deref(), Some("https://pinterest.com"));
         assert_eq!(website_fallback("youtube.com").as_deref(), Some("https://youtube.com"));
         assert_eq!(website_fallback("settings"), None);
+        assert_eq!(website_fallback("Blender"), None);
         assert_eq!(website_fallback("notepad"), None);
         assert_eq!(website_fallback("nonexistent multi word app"), None);
+    }
+}
+
+#[cfg(test)]
+mod echo_shortcut_tests {
+    use super::shortcut_app_name;
+
+    #[test]
+    fn shortcut_names_drop_versions_and_years() {
+        assert_eq!(shortcut_app_name("Blender 5.2"), "Blender");
+        assert_eq!(shortcut_app_name("Adobe Photoshop 2026"), "Adobe Photoshop");
+        assert_eq!(shortcut_app_name("OBS Studio"), "OBS Studio");
+        assert_eq!(shortcut_app_name("7"), "7");
     }
 }

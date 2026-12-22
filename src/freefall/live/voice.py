@@ -25,7 +25,7 @@ import re
 
 MOVES = ("continue", "stop", "new", "add", "approve", "deny", "answer", "reply")
 
-SYSTEM = """You are Echo's ears. Echo is an assistant that controls the user's PC; the user talks to it through smart glasses, a phone or the PC mic, in any language. Echo heard the user say something while it was busy. Decide what they meant and answer with ONE JSON object, nothing else:
+SYSTEM = """You are Echo's ears. Echo is an assistant that controls the user's PC; the user talks to it, in any language. Echo heard the user say something while it was busy. Decide what they meant and answer with ONE JSON object, nothing else:
 {"do": "<move>", "goal": "<text>", "add": "<text>", "say": "<short spoken reply>"}
 
 Moves:

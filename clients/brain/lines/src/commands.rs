@@ -216,6 +216,9 @@ pub fn unquote(text: &str) -> String {
     }
     let chars: Vec<char> = s.chars().collect();
     let inner = &chars[1..chars.len() - 1];
+    if let Some(path) = windows_path(&inner.iter().collect::<String>()) {
+        return path;
+    }
     let mut out = String::new();
     let mut i = 0;
     while i < inner.len() {
@@ -239,6 +242,30 @@ pub fn unquote(text: &str) -> String {
         i += 1;
     }
     out
+}
+
+/// Echo: a Windows path (`%USERPROFILE%\\...`, `C:\\...`) keeps its backslashes, so a
+/// `\\notes` folder never becomes a new line; doubled backslashes collapse to one.
+fn windows_path(inner: &str) -> Option<String> {
+    let b = inner.as_bytes();
+    let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\';
+    let var = inner.starts_with('%')
+        && inner[1..].find('%').is_some_and(|e| {
+            let name = &inner[1..1 + e];
+            !name.is_empty()
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && inner[2 + e..].starts_with('\\')
+        });
+    if !(drive || var) {
+        return None;
+    }
+    let mut out = String::with_capacity(inner.len());
+    for c in inner.chars() {
+        if !(c == '\\' && out.ends_with('\\')) {
+            out.push(c);
+        }
+    }
+    Some(out)
 }
 
 /// True when `text` opens a quote that never closes (a cut-off line).

@@ -81,3 +81,20 @@ def planner_step(goal: str, system: str, text: str, frame, raw: str, **meta) -> 
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
     except Exception:
         pass
+
+
+def note_confirm(what: str, reason: str, risk=None) -> None:
+    """A safety question Echo asked, and why (into the newest task's folder)."""
+    try:
+        root = _root()
+        if root is None:
+            return
+        with _lock:
+            newest = max(_tasks.values(), key=lambda v: v[2], default=None)
+        folder = newest[0] if newest else root
+        folder.mkdir(parents=True, exist_ok=True)
+        with open(folder / "confirms.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps({"at": time.strftime("%H:%M:%S"), "what": what[:300], "reason": reason[:300],
+                                "risk": risk}, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001 - recording never breaks a task
+        pass

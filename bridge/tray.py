@@ -63,7 +63,7 @@ def open_bar(*args: str) -> None:
         subprocess.Popen([str(APP_EXE), *args], close_fds=True)
 
 
-def make_shortcut(link: Path, description: str = "Echo: control this PC by voice, from the PC or the phone") -> None:
+def make_shortcut(link: Path, description: str = "Echo: control this PC by voice") -> None:
     """A shortcut that starts Echo without a console window."""
     import win32com.client
 

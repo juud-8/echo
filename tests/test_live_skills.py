@@ -10,7 +10,7 @@ from test_live import local_session
 from test_live_holo import SPEC, fake_server, reply
 from test_live_key_guard import agent_with
 
-from freefall.live.skills import Recipe, Skills, program
+from freefall.live.skills import APP_TIPS, Recipe, Skills, program
 from freefall.types import Frame
 
 
@@ -23,7 +23,8 @@ def fixture_agent(tmp_path, p=0.7):
     return agent, session
 
 
-def test_verified_and_reused_once_per_request_and_app(tmp_path):
+def test_verified_and_reused_once_per_request_and_app(tmp_path, monkeypatch):
+    monkeypatch.delitem(APP_TIPS, "calculator")  # only what was learned
     async def run():
         a, s = fixture_agent(tmp_path)
         s.state["window_title"] = "PRIVATE SCREEN TEXT"

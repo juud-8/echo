@@ -43,10 +43,8 @@ def test_instant_plan_lines_safe_multi_step_paths():
         "press enter",
     ]
     assert instant.instant_plan_lines("Create a new folder on my Desktop called Echo Test") == [
+        'file.mkdir "Desktop\\\\Echo Test"',
         'open "Desktop"',
-        "press ctrl+shift+n",
-        'type "Echo Test"',
-        "press enter",
     ]
     assert instant.instant_plan_lines("Play a lo-fi hip hop video on YouTube") == [
         'open "https://www.youtube.com/results?search_query=lo-fi+hip+hop+video"'

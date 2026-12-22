@@ -56,7 +56,7 @@ class Controls(unittest.TestCase):
         asyncio.run(run())
 
 
-    def test_iphone_features_ask_and_pause_resume_expiry(self):
+    def test_features_ask_and_pause_resume_expiry(self):
         import bridge
 
         self.assertIn("screen.quality", bridge.FEATURES)

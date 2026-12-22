@@ -288,7 +288,10 @@ def ws_logger() -> logging.Logger:
 async def serve(host, port, cfg):
     hub = Hub(cfg, owner_token=take_owner_token())
     path = socket_path(port)
-    async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):
+    # ping_timeout: the client can wait on an app that is busy with a long script (Photoshop, Blender: up to
+    # 150 s) before it answers; 20 s ended the session in the middle of a job (2026-12-22). A client that
+    # is really gone closes the local connection at once, so nothing waits for this.
+    async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger(), ping_timeout=180):
         if sys.platform == "win32":
             control = await _start_windows_control(hub, path)
         else:

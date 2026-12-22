@@ -307,15 +307,25 @@ impl Rules {
         keys.iter().map(|k| unside(k)).collect()
     }
 
+    /// Echo (Windows): Ctrl+Alt+... is its own shortcut (Photoshop's
+    /// Ctrl+Alt+Shift+W is Export As, VS Code's Ctrl+Alt+Enter is Replace
+    /// All), not the Ctrl one plus a key; Ctrl+Alt is also AltGr.
+    fn other_chord(&self, combo: &[&str], keys: &BTreeSet<String>) -> bool {
+        self.platform == Platform::Windows
+            && combo.contains(&"control")
+            && !combo.contains(&"option")
+            && keys.contains("option")
+    }
+
     fn combo(&self, keys: &BTreeSet<String>) -> Option<Verdict> {
         let combo = keys.iter().map(String::as_str).collect::<Vec<_>>().join("+");
         if self.confirm_combos().any(|c| subset(c, keys)) {
             return Some(Verdict::new(Action::Confirm, format!("deletes: {combo}")));
         }
-        if self.close_combos().any(|c| subset(c, keys)) {
+        if self.close_combos().any(|c| subset(c, keys) && !self.other_chord(c, keys)) {
             return Some(Verdict::new(Action::Confirm, format!("{CLOSE_REASON}: {combo}")));
         }
-        if self.send_combos().iter().any(|c| subset(c, keys)) {
+        if self.send_combos().iter().any(|c| subset(c, keys) && !self.other_chord(c, keys)) {
             return Some(Verdict::new(Action::Confirm, format!("sends: {combo}")));
         }
         if self.system_combos().iter().any(|c| subset(c, keys)) {

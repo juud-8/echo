@@ -1,6 +1,6 @@
 //! Echo: what the on-screen companion shows, as on macOS: the Drop flies to
-//! each pointer target while the line runs (never before it: no added
-//! wait), its pill shows the brain's label, `say` text shows in a bubble,
+//! each pointer target and the click waits for it to land (at most ~0.2 s:
+//! the real pointer must not get there first), its pill shows the brain's label, `say` text shows in a bubble,
 //! and the end of the task shows a check or a stop.
 
 /// The on-screen companion. Every call returns at once; drawing happens on
@@ -15,8 +15,9 @@ pub trait Overlay {
     fn clear(&mut self) {}
     /// The brain's label ("Thinking", "Working", "Waiting for you", ...).
     fn label(&mut self, label: &str, detail: Option<&str>);
-    /// The pointer target of the line that is running, in global points.
-    fn fly_to(&mut self, x: f64, y: f64);
+    /// Fly to the pointer target of the next line, in global points. Returns how
+    /// long the flight takes: the line runs when it lands.
+    fn fly_to(&mut self, x: f64, y: f64) -> std::time::Duration;
     /// Text the agent says to the user.
     fn say(&mut self, text: &str);
     /// The task ended: done (true), or stopped or failed (false).

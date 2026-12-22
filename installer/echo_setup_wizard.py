@@ -12,6 +12,7 @@ Can be run with `--check-only` to verify prerequisites non-interactively.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -88,31 +89,74 @@ def is_integrated_gpu(vram_gb: float | None = None, name: str | None = None) -> 
     return any(h in n.lower() for h in ("intel hd", "intel uhd", "intel iris", "hd graphics", "uhd graphics"))
 
 
-def select_models_for_hardware(manifest: dict, vram_gb: float | None = None) -> list[dict]:
-    """Select Q8_0 for GPUs >= 12 GB VRAM and Q4_K_M for smaller GPUs.
+def detect_nvidia() -> bool:
+    """True when an NVIDIA GPU is installed (then Echo can use llama.cpp's CUDA build)."""
+    try:
+        import subprocess
+        out = subprocess.check_output(
+            ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_VideoController).Name -join ';'"],
+            text=True, timeout=5, creationflags=0x08000000,
+        )
+        return "nvidia" in out.lower()
+    except Exception:
+        return False
 
-    Integrated GPUs (< 6 GB dedicated VRAM, or Intel HD/UHD/Iris) skip the
-    Echo Vision 1 GGUF files and keep on-device speech/TTS only (UIA-first
-    + cloud vision fallback).
+
+def install_cuda_build(manifest: dict, install_root: Path, *, on_progress=None, cancel_event=None) -> Path | None:
+    """Download and unzip the CUDA llama-server for NVIDIA GPUs (best effort: Vulkan stays as fallback)."""
+    import zipfile
+    spec = manifest.get("nvidia_cuda") or {}
+    zips = spec.get("zips") or []
+    if not zips:
+        return None
+    dest = install_root / spec.get("dest_rel", "local-ai/llama-cuda")
+    if (dest / "llama-server.exe").is_file():
+        return dest
+    tmp = dest.parent / (dest.name + ".download")
+    new = tmp / "unpacked"  # moved into place only when both zips are in: a half install would count as installed
+    for item in zips:
+        url = item["url"]
+        z = download_resumable(url, tmp / url.rsplit("/", 1)[-1], on_progress=on_progress, cancel_event=cancel_event,
+                               size=item.get("bytes"), sha256=item.get("sha256"))
+        with zipfile.ZipFile(z) as zf:
+            for info in zf.infolist():
+                name = Path(info.filename).name  # flat: the release zips keep everything at the top level
+                if info.is_dir() or not name:
+                    continue
+                new.mkdir(parents=True, exist_ok=True)
+                with zf.open(info) as src, open(new / name, "wb") as out:
+                    shutil.copyfileobj(src, out)
+    shutil.rmtree(dest, ignore_errors=True)
+    new.rename(dest)
+    shutil.rmtree(tmp, ignore_errors=True)
+    return dest
+
+
+def recommended_quality(manifest: dict, vram_gb: float) -> str:
+    """"best" (Q8_0) on GPUs with >= 12 GB VRAM, "light" (Q4_K_M) below."""
+    return "best" if vram_gb >= float(manifest.get("vram_q8_threshold_gb", 12.0)) else "light"
+
+
+def select_models_for_hardware(manifest: dict, vram_gb: float | None = None, quality: str | None = None) -> list[dict]:
+    """Q8_0 ("best") or Q4_K_M ("light"): the user's pick, else the one recommended for the GPU.
+
+    Integrated GPUs (< 6 GB dedicated VRAM, or Intel HD/UHD/Iris) skip the Echo Vision 1 files
+    and keep on-device speech only: names from Windows first, then the cloud model, find the clicks.
     """
     vram = detect_gpu_vram_gb() if vram_gb is None else vram_gb
-    thresh = float(manifest.get("vram_q8_threshold_gb", 12.0))
+    quality = quality if quality in ("best", "light") else recommended_quality(manifest, vram)
     # Explicit vram_gb (tests, manual pick): never probe this PC. Otherwise check the adapter name too.
     igpu = is_integrated_gpu(vram, "" if vram_gb is not None else detect_gpu_adapter_name())
     chosen = []
     for m in manifest.get("models", []):
         tier = m.get("tier")
         dest = str(m.get("dest_rel", "")).replace("\\", "/")
-        vision = (
-            str(m.get("id", "")).startswith("echo_vision_1")
-            or "echo-vision-1" in dest
-            or tier in ("high_vram", "standard_vram")
-        )
-        if igpu and vision:
+        vision = str(m.get("id", "")).startswith("echo_vision_1") or "echo-vision-1" in dest
+        if igpu and (vision or tier in ("high_vram", "standard_vram")):
             continue
-        if tier == "high_vram" and vram < thresh:
+        if tier == "high_vram" and quality != "best":
             continue
-        if tier == "standard_vram" and vram >= thresh:
+        if tier == "standard_vram" and quality != "light":
             continue
         chosen.append(m)
     return chosen
@@ -131,9 +175,14 @@ def download_resumable(
     on_progress=None,
     cancel_event: threading.Event | None = None,
     chunk_bytes: int = 1024 * 512,
+    size: int | None = None,
+    sha256: str | None = None,
 ) -> Path:
-    """Download `url` to `dest` with `.part` staging and HTTP Range resume."""
+    """Download `url` to `dest` with `.part` staging and HTTP Range resume. With `size` and
+    `sha256`, only the complete and exact file ever gets its final name."""
     dest.parent.mkdir(parents=True, exist_ok=True)
+    if size and dest.is_file() and dest.stat().st_size < size:
+        os.replace(dest, dest.with_suffix(dest.suffix + ".part"))  # cut short by an older Echo: finish it
     if dest.is_file() and dest.stat().st_size > 0:
         if on_progress:
             sz = dest.stat().st_size
@@ -151,8 +200,7 @@ def download_resumable(
         resp = urllib.request.urlopen(req, timeout=30)
     except urllib.error.HTTPError as exc:
         if exc.code == 416 and existing > 0:
-            os.replace(part, dest)
-            return dest
+            return _finish(part, dest, size, sha256)
         raise
 
     with resp:
@@ -176,6 +224,21 @@ def download_resumable(
                 done += len(buf)
                 if on_progress:
                     on_progress(done, total)
+    if total and done < total:
+        raise RuntimeError("the connection dropped")  # the .part stays: the next try goes on from here
+    return _finish(part, dest, size, sha256)
+
+
+def _finish(part: Path, dest: Path, size: int | None, sha256: str | None) -> Path:
+    got = part.stat().st_size
+    if size and got < size:
+        raise RuntimeError("the connection dropped")
+    if sha256:
+        with open(part, "rb") as f:
+            right = hashlib.file_digest(f, "sha256").hexdigest() == sha256
+        if not right:
+            part.unlink()
+            raise RuntimeError("the file arrived damaged; it will be downloaded again")
     os.replace(part, dest)
     return dest
 
@@ -271,6 +334,31 @@ def run_gui(install_root: Path) -> int:
         bg="#14151B",
     ).pack(anchor="w", pady=(6, 4))
 
+    vram_now = detect_gpu_vram_gb()
+    rec = recommended_quality(manifest, vram_now)
+    quality_var = tk.StringVar(value=rec)
+    gpu_txt = f"your {vram_now:.0f} GB GPU" if vram_now > 0 else "your GPU"
+    qrow = tk.Frame(body, bg="#14151B")
+    qrow.pack(fill="x", pady=(0, 8))
+    # No local vision model fits an integrated GPU, so there is nothing to pick there.
+    no_vision = not any(m.get("tier") for m in select_models_for_hardware(manifest, vram_now))
+    if no_vision:
+        tk.Label(
+            qrow, text="This graphics chip can't run Echo's vision model. Echo finds buttons by their Windows names,\n"
+                       "and asks your cloud planner when it needs to look.",
+            font=("Segoe UI", 9), fg="#D8DBE6", bg="#14151B", justify="left",
+        ).pack(anchor="w")
+    for val, title, detail in () if no_vision else (
+        ("best", "Best accuracy (Q8)", "about 10.5 GB of video memory while Echo is in use"),
+        ("light", "Light (Q4)", "about 6.5 GB of video memory, a few more missed clicks"),
+    ):
+        tag = f"  •  Recommended for {gpu_txt}" if val == rec else ""
+        tk.Radiobutton(
+            qrow, text=f"{title}: {detail}{tag}", variable=quality_var, value=val,
+            font=("Segoe UI", 9), fg="#D8DBE6", bg="#14151B", selectcolor="#1F212B",
+            activebackground="#14151B", activeforeground="#FFFFFF", highlightthickness=0, cursor="hand2",
+        ).pack(anchor="w")
+
     status_var = tk.StringVar(value="Ready. Interrupted downloads resume automatically.")
     tk.Label(body, textvariable=status_var, font=("Segoe UI", 9), fg="#B6B9C8", bg="#14151B", wraplength=500, justify="left").pack(anchor="w", pady=(0, 8))
 
@@ -296,7 +384,7 @@ def run_gui(install_root: Path) -> int:
 
         def worker():
             try:
-                models = select_models_for_hardware(manifest)
+                models = select_models_for_hardware(manifest, vram_now, quality_var.get())
                 for idx, m in enumerate(models, 1):
                     if m.get("placeholder") or "YOUR_HF_USERNAME" in str(m.get("url", "")):
                         root.after(0, status_var.set, f"Skipping placeholder optional model: {m['name']}")
@@ -313,6 +401,14 @@ def run_gui(install_root: Path) -> int:
                         root.after(0, lambda: (pbar.configure(value=pct), status_var.set(f"[{_i}/{_n}] {_name}: {mb_d:.1f} / {mb_t:.1f} MB ({pct:.0f}%)")))
 
                     download_resumable(m["url"], dest, on_progress=prog, cancel_event=cancel_ev)
+                if detect_nvidia():
+                    def cprog(done: int, total: int):
+                        pct = (done / total * 100.0) if total > 0 else 0.0
+                        root.after(0, lambda: (pbar.configure(value=pct), status_var.set(f"NVIDIA GPU: CUDA speed-up {done / 1048576:.0f} / {total / 1048576:.0f} MB")))
+                    try:
+                        install_cuda_build(manifest, install_root, on_progress=cprog, cancel_event=cancel_ev)
+                    except Exception as exc:  # Vulkan works on NVIDIA too
+                        root.after(0, status_var.set, f"CUDA download skipped ({exc}); Echo will use Vulkan.")
                 finished_ok[0] = True
                 root.after(0, lambda: (pbar.configure(value=100), status_var.set("Setup complete! Launching Echo…"), root.after(900, root.destroy)))
             except Exception as exc:
@@ -374,6 +470,7 @@ if __name__ == "__main__":
         free = check_free_disk_gb(root_dir)
         vram = detect_gpu_vram_gb()
         picked = [x["id"] for x in select_models_for_hardware(m, vram)]
-        print(json.dumps({"free_gb": round(free, 2), "min_gb": m.get("min_free_disk_gb", 12.0), "vram_gb": vram, "selected_models": picked}))
+        print(json.dumps({"free_gb": round(free, 2), "min_gb": m.get("min_free_disk_gb", 12.0), "vram_gb": vram,
+                          "nvidia": detect_nvidia(), "selected_models": picked}))
         raise SystemExit(0)
     raise SystemExit(run_gui(root_dir))

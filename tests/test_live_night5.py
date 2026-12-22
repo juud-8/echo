@@ -133,7 +133,8 @@ def test_run_plan_lines_splits_dialog_and_context_menu_chunks():
             recorded_chunks.append(list(chunk))
             # Push a fresh settled frame after each chunk so wait_for returns immediately
             seq = ring.seq + 1
-            ring.push(_frame(seq, window="dialog", settled=True))
+            # each shortcut opens its own window: with none, the path is not typed (NO_DIALOG)
+            ring.push(_frame(seq, window=f"dialog{seq}", settled=True))
             return {"ok": True, "done": [f"{c} (ok)" for c in chunk]}
 
         agent._run_lines = _fake_run_lines

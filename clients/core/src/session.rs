@@ -166,12 +166,16 @@ pub struct Client<T: Transport> {
     arbiter: InputArbiter,
     thinking: bool,
     live_work: bool,
+    /// The mouse movement that was under way when the task began (`safety::Hand`).
+    hand: Option<safety::Hand>,
     /// Suppress Live commands already in transit until the brain acknowledges stop.
     awaiting_pause: bool,
     /// Commands not finished yet, the running one first.
     queue: VecDeque<WireCommand>,
     /// When the `wait` at the front of the queue is over.
     wake: Option<Instant>,
+    /// The command the on-screen companion has already flown to.
+    flown: Option<String>,
     /// Results not sent yet.
     finished: Vec<CommandResult>,
     stopped: bool,
@@ -240,9 +244,11 @@ impl<T: Transport> Client<T> {
             arbiter: InputArbiter::new(),
             thinking: false,
             live_work: false,
+            hand: None,
             awaiting_pause: false,
             queue: VecDeque::new(),
             wake: None,
+            flown: None,
             finished: Vec::new(),
             stopped: false,
             monitor: None,
@@ -402,6 +408,7 @@ impl<T: Transport> Client<T> {
     }
 
     pub fn send_text(&mut self, text: &str) -> Result<(), String> {
+        self.hand = Some(safety::Hand::started(safety::clock()));
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
     }
 
@@ -437,6 +444,7 @@ impl<T: Transport> Client<T> {
 
     /// Echo: a typed request for the live model (one brain for typing and speech).
     pub fn live_text(&mut self, text: &str) -> Result<(), String> {
+        self.hand = Some(safety::Hand::started(safety::clock()));
         self.send(ev::LIVE_TEXT, &json!({ "text": text }))
     }
 
@@ -463,6 +471,7 @@ impl<T: Transport> Client<T> {
     /// using the standard `live.text` wire event so PROTOCOL.md stays unchanged.
     pub fn resume_task(&mut self) -> Result<(), String> {
         self.awaiting_pause = false;
+        self.hand = Some(safety::Hand::started(safety::clock()));
         self.send(ev::LIVE_TEXT, &json!({ "text": "continue" }))
     }
 
@@ -870,11 +879,58 @@ impl<T: Transport> Client<T> {
                 }
                 self.wake = None;
             }
+            // Echo: the companion lands before the real pointer moves. The wait
+            // is a `wake`, so a takeover meanwhile still stops the line, and the
+            // line's own checks run after it.
+            if self.flown.as_ref() != Some(&c.cmd_id) {
+                self.flown = Some(c.cmd_id.clone());
+                let flight = self.fly_ahead(&c);
+                if !flight.is_zero() {
+                    self.wake = Some(Instant::now() + flight);
+                    break;
+                }
+            } else if self.wake.is_some_and(|t| Instant::now() < t) {
+                break;
+            }
+            self.wake = None;
             let result = self.execute(&c);
             self.finished.push(result);
             self.queue.pop_front();
         }
         self.send_results()
+    }
+
+    /// Echo: send the companion to a pointer line's target. Zero when the line
+    /// has none or cannot run; `run` then says why.
+    fn fly_ahead(&mut self, c: &WireCommand) -> Duration {
+        if self.cfg.mode != Mode::Drive || self.stopped || self.awaiting_pause {
+            return Duration::ZERO;
+        }
+        let Ok(line) = lines::parse(&c.line) else {
+            return Duration::ZERO;
+        };
+        if line.point().is_none()
+            || safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent, self.binding().is_some()).is_err()
+        {
+            return Duration::ZERO;
+        }
+        let Some((_, mapping, _)) = c
+            .frame_seq
+            .or(c.seq)
+            .and_then(|seq| self.frames.iter().find(|(s, ..)| *s == seq))
+        else {
+            return Duration::ZERO;
+        };
+        let to = plan::plan(&line, mapping).ok().and_then(|events| {
+            events.iter().find_map(|e| match e {
+                plan::PlannedEvent::MouseMove { x, y } => Some((*x, *y)),
+                _ => None,
+            })
+        });
+        match (to, self.overlay.as_mut()) {
+            (Some((x, y)), Some(o)) => o.fly_to(x, y),
+            _ => Duration::ZERO,
+        }
     }
 
     fn send_results(&mut self) -> Result<(), String> {
@@ -1150,15 +1206,6 @@ impl<T: Transport> Client<T> {
                     }
                 }
             }
-        }
-        if self.cfg.mode == Mode::Drive
-            && let Some(o) = self.overlay.as_mut()
-            && let Some(plan::PlannedEvent::MouseMove { x, y }) = events
-                .iter()
-                .find(|e| matches!(e, plan::PlannedEvent::MouseMove { .. }))
-        {
-            // Echo: the Drop flies there alongside the line, as on macOS.
-            o.fly_to(*x, *y);
         }
         if self.cfg.mode == Mode::DryRun {
             let planned: Vec<String> = events.iter().map(ToString::to_string).collect();
@@ -1452,7 +1499,9 @@ impl<T: Transport> Client<T> {
             && let Some(o) = self.overlay.as_mut()
             && let Ok((x, y)) = m.to_global(current.x + current.w / 2, current.y + current.h / 2)
         {
-            o.fly_to(x, y);
+            // The press acts on the element, not on a point: nothing can go
+            // stale in this short wait. The next line polls the user.
+            std::thread::sleep(o.fly_to(x, y));
         }
         let via = self.b.ax.act(target, &current, &action)?;
         Ok(json!({ "via": via, "element": read_back }))
@@ -1473,6 +1522,12 @@ impl<T: Transport> Client<T> {
             o.clear();
         }
         let interrupts = !matches!(self.cfg.mode, Mode::Background | Mode::Guide);
+        if e.tag != safety::EVENT_TAG
+            && e.kind == safety::UserEventKind::MouseMove
+            && self.hand.as_mut().is_some_and(|h| h.still_moving(e.t))
+        {
+            return Ok(Decision::Ignore);
+        }
         // Let the user reach and answer a confirmation dialog.
         let deciding = (self.thinking || self.live_work) && self.pending.is_empty();
         let busy = interrupts && (deciding || !self.queue.is_empty() || !self.b.input.held().is_empty());

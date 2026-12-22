@@ -1,4 +1,4 @@
-﻿# Python
+# Python
 __pycache__/
 *.py[cod]
 .venv/
@@ -26,3 +26,9 @@ local-ai/models/
 local-ai/voices/
 release/
 installer/stage/
+EchoSetup.exe
+
+# Local builds and run logs of this checkout
+/app/
+/bin/
+/runs/

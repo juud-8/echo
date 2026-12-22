@@ -14,6 +14,7 @@ import asyncio
 import itertools
 import os
 import re
+import time
 from typing import AsyncIterator, Sequence
 
 from .. import instant as _instant
@@ -28,8 +29,10 @@ from .base import LiveEvent
 from .pending import InstantPlan, InstantScroll
 
 RETRIES = 1
+POPUP_RETRIES = 3  # a warning still on screen says what went wrong: worth more tries
 
 
+QUESTION_S = 120.0  # how long a question Echo asked waits for its answer
 NOISE = {"thank you", "thanks", "you", "bye", "okay", "ok", "hmm", "uh", "um"}
 
 
@@ -198,6 +201,7 @@ class LocalLiveBackend:
         self.early_start = early_start
         self._busy = False
         self._question = ""
+        self._question_t = 0.0
         self.name = f"local:{self.model}"
         self.stt = stt  # async (pcm16 bytes, rate) -> str | None, or None
         self.tts = tts  # async (text) -> PCM16 24 kHz, or None
@@ -585,14 +589,21 @@ class LocalLiveBackend:
     async def understand(self, text: str) -> None:
         """What the user said or typed: a new request when Echo is idle,
         otherwise what they meant (voice.py)."""
+        from ..audio.utterance import is_stop
         from .agent import is_cancel_phrase, is_resume_phrase
 
+        if self._question and self._question_t and time.monotonic() - self._question_t > QUESTION_S:
+            self._question = ""  # nobody answered: later talk is not the answer
+        if not re.search(r"\w", text):  # silence or a cough: never an answer, never a request
+            if self.host is not None:
+                self.host.hold(False)
+            return
         if self.host is not None and hasattr(self.host, "active_paused_task") and self.host.active_paused_task() is not None:
             if is_resume_phrase(text):
                 await self._q.put(LiveEvent("user_said", text=text))
                 await self.host.resume_paused("voice")
                 return
-            if is_cancel_phrase(text):
+            if is_cancel_phrase(text) or is_stop(text):
                 await self._q.put(LiveEvent("user_said", text=text))
                 self.host.clear_paused(notify=True)
                 await self._say("Okay, stopped.")
@@ -602,6 +613,12 @@ class LocalLiveBackend:
                 self.host.clear_paused()
         confirm = self.host.open_confirm() if self.host is not None else None
         listening = bool(confirm or self._question)
+        if not listening and not self._busy and is_stop(text):
+            # "Stop" with nothing running (or said to somebody else): there is nothing to do.
+            # 2026-12-21: "para, para, para..." reached the planner, which clicked a Stop button.
+            if self.host is not None:
+                self.host.hold(False)
+            return
         if not listening and (len(text.strip(" .!?,")) < 3 or text.lower().strip(" .!") in NOISE):
             if self.host is not None:
                 self.host.hold(False)
@@ -681,13 +698,37 @@ class LocalLiveBackend:
             await self._handle_self_control(self_action)
             return
         self._goal, self._tries, self._busy = goal, 0, True
-        lines = self._instant_lines(goal)
+        lines = self._instant_lines(goal) or await self._named_clicks(goal)
         if lines:
             # Echo (BRIEF-13): "scroll down", "press escape", "open Spotify" run
             # at once through act (same gates), without the cloud planner.
             await self._call("act", {"lines": lines})
             return
         await self._call("operate", {"goal": goal})
+
+    async def _named_clicks(self, goal: str) -> list[str] | None:
+        """ "click Export" with Export in front of the user: Windows lists it by name, so nobody has
+        to think about it. Only an exact name that is there once; anything else is the planner's."""
+        from .. import instant
+
+        names = instant.click_names(goal)
+        query = getattr(getattr(self.host, "resolver", None), "ax_query", None)
+        if not names or query is None or _SHOW_ME.search(goal):
+            return None
+        try:
+            async with asyncio.timeout(0.7):
+                cands = await query() or []
+        except Exception:
+            return None
+        hits = {}
+        for c in cands:
+            title = str(c.get("title") or c.get("label") or "")
+            if c.get("enabled") is not False and c.get("role") not in ("text", "field", "window", "group") and instant.same_name(title, names[0]):
+                hits[(c.get("x"), c.get("y"))] = title
+        if len(hits) != 1:
+            return None
+        title = next(iter(hits.values()))
+        return InstantPlan([f'click @"{n}"' for n in ([title] if '"' not in title else [names[0]]) + names[1:]])
 
     def _instant_lines(self, goal: str) -> list[str] | None:
         if _SHOW_ME.search(goal):
@@ -817,8 +858,19 @@ class LocalLiveBackend:
                 await self._call("operate", {"goal": self._goal})
             return
         if phase == "operate":
-            from .owl_plan import UPDATE_MARK
+            from .owl_plan import NEEDS_KEY, NOT_FOR_ME, UPDATE_MARK
 
+            if NOT_FOR_ME in summary:
+                # Overheard talk: nothing to say or do (the Echo app hides the mark and rests).
+                self._busy = False
+                await self._q.put(LiveEvent("transcript_out", text=NOT_FOR_ME))
+                await self._q.put(LiveEvent("turn_complete"))
+                return
+            if NEEDS_KEY in summary:
+                self._busy = False
+                await self._q.put(LiveEvent("transcript_out", text=NEEDS_KEY))
+                await self._q.put(LiveEvent("turn_complete"))
+                return
             if UPDATE_MARK in summary:
                 # The planner decided the user meant Echo itself: the Echo app updates
                 # (it watches for the mark); nothing to say or check on screen.
@@ -834,6 +886,7 @@ class LocalLiveBackend:
                 await self._call("done", {"summary": self._summary or self._goal})
             elif summary.startswith("Needs you:"):
                 self._question = summary.removeprefix("Needs you:").strip()
+                self._question_t = time.monotonic()
                 await self._say(self._question)
             elif result.get("error") == "stopped by the user":
                 self._busy = False
@@ -848,15 +901,17 @@ class LocalLiveBackend:
                 await self._say(_short_done_reply(getattr(self, "_summary", ""), self._goal))
             elif result.get("ok"):
                 await self._say("I couldn't confirm whether it worked.")
-            elif self._tries < RETRIES:
+            elif self._tries < (POPUP_RETRIES if result.get("popup") else RETRIES):
                 self._tries += 1
                 prev = f" You previously reported: {self._summary[:160]}." if getattr(self, "_summary", "") else ""
+                # What the check saw (a dialog still open, a missing file): the retry must know.
+                why = f" {str(result['error'])[:240]}" if result.get("error") else ""
                 await self._call(
                     "operate",
                     {
                         "goal": (
                             f"{self._goal}\n"
-                            f"(The screen check did not confirm it is done yet.{prev} "
+                            f"(The screen check did not confirm it is done yet.{prev}{why} "
                             "Check the current screen: if another window covers the target app/browser bring it "
                             "forward first, if a page is still loading wait, if the requested info is below the "
                             "fold scroll so it is visible, or finish what is missing before calling done.)"

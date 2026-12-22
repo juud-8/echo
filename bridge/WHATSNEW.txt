@@ -1,0 +1,7 @@
+New in 1.0.4
+•  I watch your screen live while I work
+•  Say "click Export" and I click at once
+•  I read pop-up warnings and fix the cause
+•  Scrolling works now
+•  I work in Blender and Photoshop by script
+•  I know 30+ popular apps

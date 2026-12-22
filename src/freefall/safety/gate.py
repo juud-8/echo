@@ -833,6 +833,8 @@ CLOSE_COMBOS = [{"cmd", "q"}, {"cmd", "w"}]
 # a tab or document, Ctrl+Q quits (Linux apps, Firefox, Chrome).
 WINDOWS_CLOSE_COMBOS = [{"option", "f4"}, {"control", "f4"}, {"control", "w"}, {"control", "q"}]
 CLOSE_REASON = "quits or closes"
+# Echo: apps where Ctrl+W closes nothing (Paint: Resize and skew; real test 2026-12-21 asked first).
+CTRL_W_NOT_CLOSE_APPS = frozenset({"win:mspaint"})
 
 
 # $'...' as bash reads it (ANSI-C quoting). One linear scan per string, no
@@ -1484,10 +1486,19 @@ def search_or_address_field(el: dict) -> bool:
     # Echo: Windows UIA has no search subrole; a single-line box whose own name
     # starts with "Search" ("Search", "Search YouTube", "Search Wikipedia") is
     # a page or app search box, and its Return only searches.
+    if role in ("field", "combobox") and any(FIND_ON_PAGE.fullmatch(n.strip()) for n in names):
+        return True  # Echo: the browser's own find bar (Ctrl+F): Return goes to the next match
     return role in ("field", "combobox") and any(SEARCH_BOX_NAME.match(n) for n in names)
 
 
-SEARCH_BOX_NAME = re.compile(r"(?i)^\s*search\b")
+FIND_ON_PAGE = re.compile(r"(?i)find on page|buscar en la p[aá]gina")  # Edge's find bar, exactly
+
+
+# Also a shop's "What are you looking for?" and Spanish "Buscar" boxes (real
+# test 2026-12-21: Lenovo's search box asked before Enter).
+SEARCH_BOX_NAME = re.compile(
+    r"(?i)^\s*(?:search|buscar|busca|what\s+are\s+you\s+(?:looking|searching)\s+for|"
+    r"(?:¿\s*)?qu[eé]\s+est[aá]s\s+buscando)\b|\bsearch\s+(?:for\s+)?(?:products|items|the\s+(?:site|store))\b")
 
 
 # Document and editor apps (macOS bundle ids, lowercase), where Return in a
@@ -1621,8 +1632,18 @@ def return_may_send(el: object, app: str | None = None) -> bool:
         names = element_names(el)
         if names and all(TRIP_FIELD.search(n) for n in names) and not any(ONE_LINE_SENDS.search(n) for n in names):
             return False
+        # Echo: a spreadsheet cell being edited (Google Sheets reports it as a
+        # box named by its cell, "E1"): Return stores the value and moves down
+        # (real test 2026-12-21: a comparison table asked at every row).
+        if names and all(CELL_REF.fullmatch(n.strip()) or CELL_RANGES.fullmatch(n.strip()) for n in names):
+            return False
     return not editor_text_area(el, app)
 
+
+CELL_REF = re.compile(r"\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6}")
+# A chart's or formula's data range box ("A1:B6", "Sheet1!A1:B7,D1:D7"): Return applies it.
+_CELL = r"(?:'?[^'!,;:]{1,40}'?!)?\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6}"
+CELL_RANGES = re.compile(rf"{_CELL}(?::{_CELL})*(?:\s*[,;]\s*{_CELL}(?::{_CELL})*)*")
 
 # Trip and place boxes: their Return fills in or picks a suggestion.
 TRIP_FIELD = re.compile(
@@ -1954,6 +1975,10 @@ class SafetyGate:
         self.send_combos = WINDOWS_SEND_COMBOS if pc else SEND_COMBOS
         self.safe_combos = WINDOWS_SAFE_COMBOS if pc else SAFE_COMBOS
 
+    def in_spreadsheet(self) -> bool:
+        """Echo: a spreadsheet is in front (server/dispatch.py knows the window's title)."""
+        return False
+
     @property
     def typed_line(self) -> str:
         return self.line.text
@@ -2013,13 +2038,20 @@ class SafetyGate:
     def mouse_held(self, held: Iterable[str] = ()) -> bool:
         return "mouse" in set(held) | self.held
 
+    def _other_chord(self, combo: set[str], keys: set[str]) -> bool:
+        """Echo (Windows): Ctrl+Alt+... is its own shortcut, not the Ctrl one plus
+        a key (Photoshop's Ctrl+Alt+Shift+W is Export As, VS Code's Ctrl+Alt+Enter
+        is Replace All); Ctrl+Alt is also AltGr, which types characters."""
+        return (self.platform == "windows" and "control" in combo and "option" not in combo
+                and "option" in keys)
+
     def _combo(self, keys: set[str]) -> Verdict | None:
         combo = "+".join(sorted(keys))
         if any(c <= keys for c in self.confirm_combos):
             return Verdict("confirm", f"deletes: {combo}")
-        if any(c <= keys for c in self.close_combos):
+        if any(c <= keys and not self._other_chord(c, keys) for c in self.close_combos):
             return Verdict("confirm", f"{CLOSE_REASON}: {combo}")
-        if any(c <= keys for c in self.send_combos):
+        if any(c <= keys and not self._other_chord(c, keys) for c in self.send_combos):
             return Verdict("confirm", f"sends: {combo}")
         if any(c <= keys for c in self.system_combos):
             return Verdict("confirm", f"{SYSTEM_REASON}: {combo}")
@@ -2250,6 +2282,9 @@ class SafetyGate:
         still in front (None: unknown); only an editor app in EDITOR_APPS
         lets Return in a text area run without asking."""
         v = self.rule_check(cmd, held)
+        if (v is not None and v.action == "confirm" and str(app or "").lower().removesuffix(".exe") in CTRL_W_NOT_CLOSE_APPS
+                and v.reason == f"{CLOSE_REASON}: control+w"):
+            v = None
         if v is not None and v.action == "deny":
             return v
         if v is None and self.needs_risk_check(cmd, held):
@@ -2278,6 +2313,11 @@ class SafetyGate:
                 windows_name = str(app).startswith("win:")
                 editor = app if plain and self.platform == ("windows" if windows_name else "macos") else None
                 field = next((el for el in self._elements(cmd, targets) if return_may_send(el, editor)), None)
+                typed = (self.typed_line + (cmd.args["text"] if cmd.verb in TEXT_VERBS else "")).strip()
+                if field is not None and typed and self.in_spreadsheet() and CELL_RANGES.fullmatch(typed):
+                    # Echo: all it typed is a cell or range ("A1:B6" in a chart's
+                    # unnamed data-range box): Return applies it, nothing to send.
+                    field = None
                 if field is not None:
                     # Worded so the confirmation names it (dispatch.ask).
                     floor = f"the focused element is {element_describe(field)}, where Return may send"

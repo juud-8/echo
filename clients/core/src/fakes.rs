@@ -315,6 +315,8 @@ impl crate::safety::Confirmer for FakeConfirmer {
 #[derive(Default, Clone)]
 pub struct FakeOverlay {
     pub shown: Rc<RefCell<Vec<String>>>,
+    /// How long each flight takes (zero: nothing waits).
+    pub flight: std::time::Duration,
 }
 
 impl crate::overlay::Overlay for FakeOverlay {
@@ -323,8 +325,9 @@ impl crate::overlay::Overlay for FakeOverlay {
             .borrow_mut()
             .push(format!("label {label} {}", detail.unwrap_or("-")));
     }
-    fn fly_to(&mut self, x: f64, y: f64) {
+    fn fly_to(&mut self, x: f64, y: f64) -> std::time::Duration {
         self.shown.borrow_mut().push(format!("fly {x:.0} {y:.0}"));
+        self.flight
     }
     fn say(&mut self, text: &str) {
         self.shown.borrow_mut().push(format!("say {text}"));

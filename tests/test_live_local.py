@@ -152,7 +152,7 @@ def test_plan_names_skip_unnamed_elements():
     from freefall.live import owl_plan
 
     names = owl_plan.names_from([{"role": "button", "title": "Save"}, {"role": "pane"}, {"role": "button", "title": "Save"}])
-    assert names == ["button 'Save'"]
+    assert names == ["button 'Save' x2"]
 
 
 def test_plan_parse_cleans_comments_results_and_semicolons():

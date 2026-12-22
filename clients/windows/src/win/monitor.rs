@@ -6,9 +6,9 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use freefall_client_core::safety::UserEvent;
+use freefall_client_core::safety::{EVENT_TAG, UserEvent, UserEventKind};
 use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -22,10 +22,9 @@ use crate::hooks::{self, Pumped};
 static SINK: OnceLock<Mutex<Option<Sender<UserEvent>>>> = OnceLock::new();
 /// Set when GetMessageW fails on the hook thread (the hooks are gone).
 static LOST: AtomicBool = AtomicBool::new(false);
-static CLOCK: OnceLock<Instant> = OnceLock::new();
 
 fn now() -> f64 {
-    CLOCK.get_or_init(Instant::now).elapsed().as_secs_f64()
+    freefall_client_core::safety::clock()
 }
 
 /// Key or button presses and scrolls by the user (not the agent's own
@@ -33,6 +32,9 @@ fn now() -> f64 {
 /// typed characters to stop a long line at once (`keys::TypingWatch`); the
 /// events still go to the session, which decides Esc twice or a takeover.
 static USER_INPUT: AtomicU64 = AtomicU64::new(0);
+
+/// How far the user's mouse went since it last rested (`hooks::Travel`).
+static TRAVEL: Mutex<hooks::Travel> = Mutex::new(hooks::Travel::new());
 
 /// The user-input count; `u64::MAX` once the hooks are lost (Esc twice can
 /// no longer be seen, so typing stops).
@@ -71,7 +73,14 @@ unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LR
     if code == HC_ACTION as i32 {
         // SAFETY: for HC_ACTION, lparam points to an MSLLHOOKSTRUCT.
         let m = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
-        forward(hooks::mouse(wparam.0 as u32, m.dwExtraInfo, now()));
+        let e = hooks::mouse(wparam.0 as u32, m.dwExtraInfo, now());
+        let bump = e.as_ref().is_some_and(|e| {
+            e.kind == UserEventKind::MouseMove
+                && !TRAVEL.lock().is_ok_and(|mut tr| tr.counts((m.pt.x, m.pt.y), e.tag == EVENT_TAG, e.t))
+        });
+        if !bump {
+            forward(e);
+        }
     }
     // SAFETY: as above.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }

@@ -39,6 +39,16 @@ Evaluated locally on an **AMD Radeon RX 7800 XT (16 GB VRAM)** using `llama.cpp`
 
 **Key takeaway**: Merging into **`Q8_0`** preserves virtually 100% of the F16 LoRA precision (**+7.0 pp** single-pass over `Q4_K_M`, **+2.7 pp** with Echo's confidence-gated native crop zoom), matching the unmerged F16 LoRA (`83.3%`) while running locally in ~10.6 GB VRAM on consumer 12–16 GB GPUs. `Q4_K_M` remains an excellent compact option for 8 GB GPUs (`80.6%` zoom accuracy at `825 ms` median).
 
+### Watching the screen as a live stream
+
+The same file also answers questions about a live screen stream (one 1024 px frame a second, kept in its own server slot), so Echo runs one copy of the model for clicks and stream. 32 yes/no questions about real recorded screens, same PC:
+
+| Model | Right answers | Time per frame | Time per answer | VRAM with clicks + stream (`-c 16384 -np 3`) |
+|---|---:|---:|---:|---:|
+| Echo Vision 1 `Q8_0` | 28 / 32 | 0.77 s | 0.29 s | 10.1 GB |
+| Echo Vision 1 `Q4_K_M` | 29 / 32 | 0.72 s | 0.23 s | 6.9 GB |
+| MiniCPM-o 4.5 `Q8_0` (not fine-tuned) | 29 / 32 | 0.75 s | 0.28 s | - |
+
 ## Usage with `llama.cpp`
 
 Start `llama-server` (Vulkan or CUDA):

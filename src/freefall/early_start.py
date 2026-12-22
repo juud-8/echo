@@ -59,6 +59,12 @@ _DANGLING_END = frozenset(
         "paste", "save", "close", "delete", "remove", "send", "buy", "pay",
         "play", "put", "set", "change", "turn", "use", "run", "try", "let",
         "please", "just", "also", "now", "here's",
+        # Spanish: articles, prepositions, connectors and verbs that still need their object
+        "el", "la", "los", "las", "un", "una", "unos", "unas", "mi", "mis", "tu", "tus", "su", "sus",
+        "este", "esta", "ese", "esa", "de", "del", "al", "en", "con", "sin", "por", "para", "sobre",
+        "hasta", "desde", "entre", "y", "o", "pero", "que", "porque", "cuando", "llamado",
+        "llamada", "abre", "abrir", "busca", "buscar", "escribe", "pulsa", "presiona", "haz", "pon",
+        "crea", "crear", "cierra", "borra", "guarda", "mueve", "copia", "cambia", "ve", "luego",
     }
 )
 
@@ -92,6 +98,7 @@ _ACTION_STARTERS = frozenset(
         "abre", "abrir", "haz", "busca", "buscar", "ir", "ve", "vuelve",
         "volver", "regresar", "recarga", "recargar", "actualiza", "actualizar",
         "escribe", "pulsa", "presiona", "cierra", "borra", "envia", "envía",
+        "crea", "crear", "pon", "guarda", "mueve", "copia", "cambia", "dime", "enseña", "muestra", "sube", "baja",
     }
 )
 

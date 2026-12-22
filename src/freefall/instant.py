@@ -783,6 +783,38 @@ _INSTANT_RENAME = re.compile(
 )
 
 
+_CLICK_LEAD = (r"(?:(?:left[\s-]+)?click|press|select|choose|pick|hit|tap|go\s+to|open|haz\s+clic|pulsa|selecciona|elige|dale|abre)"
+               r"(?:\s+(?:on|en|a))?\s+(?:the\s+|el\s+|la\s+|al\s+)?")
+_CLICK_NAMED = re.compile(r"^" + _CLICK_LEAD + r"(?P<way>.{2,90})$", re.I)
+_CLICK_NEXT = re.compile(r"\s*(?:>|→|»|,?\s+(?:and\s+)?then|,?\s+y\s+luego|,)\s*(?:" + _CLICK_LEAD + r")?", re.I)
+_CLICK_KIND = re.compile(r"\s+(?:button|option|menu|tab|link|item)$|^(?:bot[oó]n|opci[oó]n|men[uú]|pesta[nñ]a)\s+(?:de\s+)?", re.I)
+
+
+def click_names(request: str) -> list[str] | None:
+    """ "click Export", "click File, then Save As", "File > Export > PNG": the names to click, in
+    order. The caller runs them only when the first one is really on screen under that name."""
+    if not isinstance(request, str) or "\n" in request or len(request) > 110:
+        return None
+    s = _POLITE.sub("", request.strip()).strip(" .!")
+    if please := _PLEASE_SUFFIX.search(s):
+        s = s[: please.start()].rstrip(" ,")
+    m = _CLICK_NAMED.match(s)
+    if m is None and " > " not in s:
+        return None
+    names = [_CLICK_KIND.sub("", n.strip(" \"'“”")).strip(" \"'“”") for n in _CLICK_NEXT.split(m["way"] if m else s)]
+    if not 1 <= len(names) <= 4 or any(not n or len(n) > 40 or len(n.split()) > 5 or '"' in n for n in names):
+        return None
+    return names
+
+
+def same_name(a: str, b: str) -> bool:
+    """ "save as" is "Save As...\tCtrl+Shift+S"; "export" is not "Export As"."""
+    def bare(t):
+        t = re.sub(r"\s+(?:(?:ctrl|alt|shift|win|may[uú]s)\s*\+\s*)+\S+$", "", t.strip(), flags=re.I)
+        return " ".join(re.sub(r"[^\w+&%/ -]", " ", t.replace("&", "").lower()).split())
+    return bool(bare(a)) and bare(a) == bare(b)
+
+
 def instant_plan_lines(request: str, *, web_search: bool = True) -> list[str] | None:
     """Safe, reversible, deterministic multi-line plans that execute directly
     through _run_plan_lines (same safety gates) with zero planner LLM calls."""
@@ -804,7 +836,8 @@ def instant_plan_lines(request: str, *, web_search: bool = True) -> list[str] | 
             where = _KNOWN_FOLDERS.get(m["where"].lower())
             name = m["name"].strip(" .")
             if where and name and ".." not in name and not re.search(r"\b(?:with|and|then|inside|containing)\b", name, re.I):
-                return ["open " + quote(where), "press ctrl+shift+n", "type " + quote(name), "press enter"]
+                # Echo's file tool makes it exactly (live/files.py); then it shows the folder.
+                return ["file.mkdir " + quote(where + "\\" + name), "open " + quote(where)]
     if m := _INSTANT_RENAME.fullmatch(s):
         folder = m["folder"].strip(" .")
         old_name = m["old"].strip()

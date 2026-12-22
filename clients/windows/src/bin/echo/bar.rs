@@ -63,6 +63,7 @@ const T_CARET: usize = 3;
 const T_FLASH: usize = 4;
 const T_CAPTION: usize = 5;
 const T_PAINT: usize = 6;
+const T_UPDCARD: usize = 41;
 const HOTKEY_ID: i32 = 7;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
@@ -101,6 +102,32 @@ enum LinkState {
     Failed,
 }
 
+/// Echo's own update, shown as a card under the cloud: a spinner while it
+/// checks or installs, a filling bar while it downloads, then a check (or a
+/// cross) that pops in before the card folds away.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum UpdPhase {
+    Busy,
+    Progress,
+    Done,
+    Failed,
+}
+
+struct UpdCard {
+    phase: UpdPhase,
+    title: String,
+    /// Target and shown progress, 0..1 (shown eases toward the target).
+    pct: f32,
+    shown: f32,
+    at: Instant,
+    phase_at: Instant,
+    out: Option<Instant>,
+}
+
+const UPD_OPEN_S: f32 = 0.38;
+const UPD_CLOSE_S: f32 = 0.34;
+const UPD_W: f32 = 320.0;
+
 #[derive(Default)]
 struct Bar {
     hwnd: HWND,
@@ -115,6 +142,7 @@ struct Bar {
     paused_detail: Option<String>,
     live: bool,
     auto_live_sent: bool,
+    getting_ready: Option<String>,
     voice: bool,
     recording: bool,
     voice_level: f32,
@@ -141,6 +169,7 @@ struct Bar {
     /// sideways, then shrinks and fades away).
     caption_at: Option<Instant>,
     caption_out: Option<Instant>,
+    upd: Option<UpdCard>,
     // The text box.
     input: Vec<u16>,
     caret: usize,
@@ -263,13 +292,16 @@ fn status(b: &Bar) -> Option<String> {
     }
     // Replies & status belong ONLY in the cursor bubble — never show a 'Live' or
     // duplicate 'Working' label under the orb.
-    None
+    b.getting_ready.clone()
 }
 
 /// How often the cloud moves, in ms (None: it holds still). Idle it only
 /// floats, slowly and at a low frame rate; with Windows' animation effects
 /// off it moves only while something happens.
 fn frame_ms(b: &Bar) -> Option<u32> {
+    if b.upd.is_some() {
+        return Some(16);
+    }
     if caption_anim(b).is_some_and(|(open, close)| open < 1.0 || close < 1.0) {
         return Some(16);
     }
@@ -555,6 +587,197 @@ fn plate(pen: &Pen, x: f32, y: f32, w: f32, h: f32, rad: f32, k: f32) {
     pen.round_rect_line(x, y, w, h, rad, Rgba::hex(0xFFFFFF, 0.10), k);
 }
 
+/// The update card (see UpdCard); returns the y under it.
+#[allow(clippy::too_many_arguments)]
+fn upd_card(
+    pen: Option<&Pen>,
+    u: &UpdCard,
+    title: &paint::Text,
+    pct_text: Option<&paint::Text>,
+    cx: f32,
+    y: f32,
+    k: f32,
+    p: &Palette,
+) -> Result<f32, String> {
+    let full_w = UPD_W * k;
+    let full_h = 54.0 * k;
+    let anim = animations_on();
+    let open = if anim { (u.at.elapsed().as_secs_f32() / UPD_OPEN_S).min(1.0) } else { 1.0 };
+    let close = match u.out {
+        Some(t) if anim => (1.0 - t.elapsed().as_secs_f32() / UPD_CLOSE_S).max(0.0),
+        Some(_) => 0.0,
+        None => 1.0,
+    };
+    let Some(pen) = pen else {
+        return Ok(y + full_h + 8.0 * k);
+    };
+    // Opens like the caption: stretched sideways from the middle with a soft
+    // overshoot; closes by folding in, shrinking and fading.
+    let o = 1.0 - (1.0 - open).powi(3);
+    let stretch = (o + 0.06 * (open * std::f32::consts::PI).sin()).min(1.04);
+    let shrink = 0.5 + 0.5 * smooth(0.0, 1.0, close);
+    let w = (full_h + (full_w - full_h) * stretch).max(full_h) * shrink;
+    let h = full_h * (0.82 + 0.18 * smooth(0.0, 0.5, open)) * (0.75 + 0.25 * close);
+    let x = cx - w / 2.0;
+    let yy = y + (full_h - h) / 2.0;
+    let fade = smooth(0.0, 0.6, close) * smooth(0.0, 0.35, open);
+    let ca = smooth(0.6, 1.0, open) * smooth(0.45, 1.0, close);
+    let rad = (16.0 * k).min(h / 2.0);
+    if fade > 0.97 {
+        plate(pen, x, yy, w, h, rad, k);
+    } else if fade > 0.0 {
+        pen.round_rect(x, yy, w, h, rad, pen.solid(Rgba::hex(0x17181E, fade)));
+        pen.round_rect_line(x, yy, w, h, rad, Rgba::hex(0xFFFFFF, 0.10 * fade), k);
+    }
+    if ca <= 0.0 {
+        return Ok(y + full_h + 8.0 * k);
+    }
+    let t = u.at.elapsed().as_secs_f32();
+    let since = u.phase_at.elapsed().as_secs_f32();
+    let white = Rgba::hex(0xFFFFFF, 1.0);
+    // The badge on the left.
+    let bx = x + 16.0 * k + 13.0 * k;
+    let by = y + full_h / 2.0;
+    let br = 13.0 * k;
+    match u.phase {
+        UpdPhase::Busy | UpdPhase::Progress => {
+            pen.ring(bx, by, br - 1.5 * k, white.alpha(0.12 * ca), 2.6 * k);
+            // A turning arc in the brand gradient.
+            let a0 = t * 5.2;
+            let len = 1.6 + 0.6 * (t * 2.1).sin();
+            let r = br - 1.5 * k;
+            let (s0, s1) = (a0, a0 + len);
+            if let Some(geo) = pen.path(|sk| unsafe {
+                sk.BeginFigure(paint::v(bx + r * s0.sin(), by - r * s0.cos()), D2D1_FIGURE_BEGIN_HOLLOW);
+                sk.AddArc(&windows::Win32::Graphics::Direct2D::D2D1_ARC_SEGMENT {
+                    point: paint::v(bx + r * s1.sin(), by - r * s1.cos()),
+                    size: D2D_SIZE_F { width: r, height: r },
+                    rotationAngle: 0.0,
+                    sweepDirection: windows::Win32::Graphics::Direct2D::D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    arcSize: windows::Win32::Graphics::Direct2D::D2D1_ARC_SIZE_SMALL,
+                });
+                sk.EndFigure(D2D1_FIGURE_END_OPEN);
+            }) {
+                let g = pen.linear(
+                    paint::v(bx - r, by - r),
+                    paint::v(bx + r, by + r),
+                    &[(0.0, p.canopy_hi.alpha(ca)), (0.5, p.canopy.alpha(ca)), (1.0, p.canopy_deep.alpha(ca))],
+                );
+                pen.stroke(&geo, g, 2.8 * k);
+            }
+        }
+        UpdPhase::Done | UpdPhase::Failed => {
+            let ok = u.phase == UpdPhase::Done;
+            // Pop: grows past full size and settles.
+            let pop_t = (since / 0.42).min(1.0);
+            let pop = if pop_t < 0.6 {
+                smooth(0.0, 0.6, pop_t) * 1.18
+            } else {
+                1.18 - 0.18 * smooth(0.6, 1.0, pop_t)
+            };
+            let col = if ok { p.landed } else { p.cutaway };
+            // A soft halo that spreads out once.
+            let halo = (since / 0.7).min(1.0);
+            if halo < 1.0 {
+                pen.circle(bx, by, br * (1.0 + 0.9 * halo), pen.solid(col.alpha(0.35 * (1.0 - halo) * ca)));
+            }
+            pen.circle(bx, by, br * pop, pen.solid(col.alpha(ca)));
+            // The mark draws itself after the pop.
+            let draw = smooth(0.18, 0.62, since);
+            let s = br * pop / 13.0 / k * k;
+            if ok {
+                let p0 = (bx - 5.6 * s, by + 0.2 * s);
+                let p1 = (bx - 1.6 * s, by + 4.2 * s);
+                let p2 = (bx + 6.0 * s, by - 4.4 * s);
+                let l1 = 0.38;
+                let a = (draw / l1).min(1.0);
+                if draw > 0.0 {
+                    pen.line(
+                        paint::v(p0.0, p0.1),
+                        paint::v(p0.0 + (p1.0 - p0.0) * a, p0.1 + (p1.1 - p0.1) * a),
+                        white.alpha(ca),
+                        2.6 * k,
+                    );
+                }
+                if draw > l1 {
+                    let b2 = ((draw - l1) / (1.0 - l1)).min(1.0);
+                    pen.line(
+                        paint::v(p1.0, p1.1),
+                        paint::v(p1.0 + (p2.0 - p1.0) * b2, p1.1 + (p2.1 - p1.1) * b2),
+                        white.alpha(ca),
+                        2.6 * k,
+                    );
+                }
+            } else {
+                let d = 4.6 * s * draw;
+                pen.line(paint::v(bx - d, by - d), paint::v(bx + d, by + d), white.alpha(ca), 2.6 * k);
+                pen.line(paint::v(bx + d, by - d), paint::v(bx - d, by + d), white.alpha(ca), 2.6 * k);
+            }
+        }
+    }
+    // Title (and the percentage on the right).
+    let tx = x + 50.0 * k;
+    let right = x + w - 18.0 * k;
+    let ty = y + 10.0 * k;
+    pen.clip(x, yy, w, h);
+    pen.text(title, tx, ty, pen.solid(white.alpha(0.95 * ca)));
+    if let Some(pt) = pct_text {
+        pen.text(pt, right - pt.width, ty + 1.0 * k, pen.solid(white.alpha(0.62 * ca)));
+    }
+    // The track.
+    let track_x = tx;
+    let track_w = (right - tx).max(1.0);
+    let track_y = y + full_h - 17.0 * k;
+    let th = 5.0 * k;
+    pen.round_rect(track_x, track_y, track_w, th, th / 2.0, pen.solid(white.alpha(0.10 * ca)));
+    let brand = |a: f32| {
+        pen.linear(
+            paint::v(track_x, track_y),
+            paint::v(track_x + track_w, track_y),
+            &[(0.0, p.canopy_hi.alpha(a)), (0.55, p.canopy.alpha(a)), (1.0, p.canopy_deep.alpha(a))],
+        )
+    };
+    match u.phase {
+        UpdPhase::Progress => {
+            let fw = (track_w * u.shown.clamp(0.0, 1.0)).max(th);
+            pen.round_rect(track_x, track_y, fw, th, th / 2.0, brand(ca));
+            // A shine that runs along the filled part.
+            let band = 46.0 * k;
+            let sx = track_x - band + ((t * 0.55) % 1.0) * (fw + band);
+            pen.clip(track_x, track_y, fw, th);
+            pen.round_rect(
+                sx,
+                track_y,
+                band,
+                th,
+                th / 2.0,
+                pen.linear(
+                    paint::v(sx, track_y),
+                    paint::v(sx + band, track_y),
+                    &[(0.0, white.alpha(0.0)), (0.5, white.alpha(0.55 * ca)), (1.0, white.alpha(0.0))],
+                ),
+            );
+            pen.unclip();
+        }
+        UpdPhase::Busy => {
+            // Indeterminate: a segment glides across and back.
+            let seg = track_w * 0.32;
+            let ph = (t * 0.9) % 2.0;
+            let f = if ph < 1.0 { ph } else { 2.0 - ph };
+            let e = f * f * (3.0 - 2.0 * f);
+            let sx = track_x + (track_w - seg) * e;
+            pen.round_rect(sx, track_y, seg, th, th / 2.0, brand(ca));
+        }
+        UpdPhase::Done | UpdPhase::Failed => {
+            let col = if u.phase == UpdPhase::Done { p.landed } else { p.cutaway };
+            let fill = if u.phase == UpdPhase::Done { 1.0 } else { u.shown.clamp(0.05, 1.0) };
+            pen.round_rect(track_x, track_y, track_w * fill, th, th / 2.0, pen.solid(col.alpha(0.9 * ca)));
+        }
+    }
+    pen.unclip();
+    Ok(y + full_h + 8.0 * k)
+}
+
 /// Lays the bar out (and draws it when `pen` is given): its size in physical
 /// pixels and where its controls are. A column, centred: the orb; under it
 /// the status label (with a stop while a task runs); the text field when
@@ -596,6 +819,20 @@ fn compose(b: &Bar, k: f32, pen: Option<&Pen>) -> Result<(f32, f32, Vec<(Hit, R)
     }
     if let Some(c) = &caption {
         inner_w = inner_w.max(c.width + 28.0 * k);
+    }
+    let upd_title = b
+        .upd
+        .as_ref()
+        .map(|u| paint::text(&u.title, 13.0 * k, 600, UPD_W * k - 110.0 * k, false))
+        .transpose()?;
+    let upd_pct = match &b.upd {
+        Some(u) if u.phase == UpdPhase::Progress => {
+            Some(paint::text(&format!("{}%", (u.shown * 100.0).round() as i32), 12.0 * k, 600, 60.0 * k, false)?)
+        }
+        _ => None,
+    };
+    if b.upd.is_some() {
+        inner_w = inner_w.max(UPD_W * k);
     }
     let width = inner_w + 2.0 * m;
     let cx = width / 2.0;
@@ -823,6 +1060,10 @@ fn compose(b: &Bar, k: f32, pen: Option<&Pen>) -> Result<(f32, f32, Vec<(Hit, R)
         y += h + 8.0 * k;
     }
 
+    if let (Some(u), Some(tt)) = (&b.upd, &upd_title) {
+        y = upd_card(pen, u, tt, upd_pct.as_ref(), cx, y, k, &p)?;
+    }
+
     // Echo's words: stretch open sideways from the middle, then shrink and fade.
     // The window keeps the full size meanwhile, so only the bubble moves.
     if let Some(c) = &caption {
@@ -896,7 +1137,8 @@ fn paint_now(b: &mut Bar) {
         hits = hh;
         Ok(())
     });
-    if drawn.is_err() {
+    if let Err(e) = drawn {
+        store::log(&format!("paint failed: {e}"));
         return;
     }
     let ms = t0.elapsed().as_millis();
@@ -1049,6 +1291,11 @@ fn ask_key(b: &mut Bar, act: menu::Act) {
     // SAFETY: our own module's instance handle.
     let instance = unsafe { GetModuleHandleW(None) }.map(|h| h.into()).unwrap_or_default();
     menu::open_key(b.hwnd, state, instance, act);
+}
+
+/// The key the chosen planner needs.
+fn planner_key(b: &Bar) -> menu::Act {
+    menu::PLANNERS.iter().find(|p| p.0 == b.model).unwrap_or(&menu::PLANNERS[0]).2
 }
 
 fn key_name(env: &str) -> &'static str {
@@ -1289,7 +1536,18 @@ fn on_message(b: &mut Bar, v: &Value) {
                     .filter(|(_, k)| list.iter().any(|n| n.as_str() == Some(k.2)))
                     .fold(0u8, |acc, (i, _)| acc | (1 << i));
             }
+            let need = planner_key(b);
+            let saved = menu::KEYS.iter().position(|k| k.0 == need).is_some_and(|i| b.keys & (1 << i) != 0);
+            tour::setup(|t| t.key = saved);
         }
+        "setup" => tour::setup(|t| {
+            t.known = true;
+            t.choose = v["choose"].as_bool().unwrap_or(false);
+            t.light = v["quality"] == "light";
+            t.light_fits = v["recommended"] == "light";
+            t.vram = v["vram"].as_u64().unwrap_or(0) as u32;
+            t.pct = v["pct"].as_u64().map(|p| p as u32);
+        }),
         "key.needed" => {
             let env = s("name");
             if let Some(k) = menu::KEYS.iter().find(|k| k.2 == env) {
@@ -1297,6 +1555,49 @@ fn on_message(b: &mut Bar, v: &Value) {
             }
         }
         "note" => note(b, &s("text")),
+        "update.progress" => {
+            let phase = match s("phase").as_str() {
+                "download" => UpdPhase::Progress,
+                "done" | "latest" => UpdPhase::Done,
+                "failed" => UpdPhase::Failed,
+                _ => UpdPhase::Busy,
+            };
+            let pct = (v["pct"].as_f64().unwrap_or(0.0) as f32 / 100.0).clamp(0.0, 1.0);
+            let now = Instant::now();
+            // The card replaces whatever Echo was saying ("A new Echo is out!").
+            if b.caption.is_some() && b.caption_out.is_none() {
+                b.caption_out = Some(now);
+            }
+            let reopen = b.upd.as_ref().is_none_or(|u| u.out.is_some());
+            if reopen {
+                b.upd = Some(UpdCard { phase, title: String::new(), pct: 0.0, shown: 0.0, at: now, phase_at: now, out: None });
+            }
+            if let Some(u) = b.upd.as_mut() {
+                if u.phase != phase {
+                    u.phase_at = now;
+                    if phase == UpdPhase::Progress && u.phase != UpdPhase::Progress {
+                        u.shown = 0.0;
+                    }
+                }
+                u.phase = phase;
+                u.pct = if phase == UpdPhase::Done { 1.0 } else { pct };
+                u.title = s("text");
+            }
+            // SAFETY: our own timers.
+            unsafe {
+                let _ = KillTimer(Some(b.hwnd), T_UPDCARD);
+                match phase {
+                    UpdPhase::Done => {
+                        SetTimer(Some(b.hwnd), T_UPDCARD, 2600, None);
+                    }
+                    UpdPhase::Failed => {
+                        SetTimer(Some(b.hwnd), T_UPDCARD, 6000, None);
+                    }
+                    _ => {}
+                }
+            }
+            redraw(b);
+        }
         "update.available" => {
             let ver = s("version");
             if !ver.is_empty() && ver != b.update {
@@ -1311,6 +1612,14 @@ fn on_message(b: &mut Bar, v: &Value) {
             if b.paused {
                 b.busy = false;
                 b.waiting_ok = None;
+            }
+        }
+        // The first download: it shows under the cloud, but Echo is not busy with a task.
+        "task.update" if v["id"] == "setup" => b.getting_ready = Some(s("label")),
+        "task.done" if v["id"] == "setup" => {
+            b.getting_ready = None;
+            if v["ok"] == true {
+                note(b, &s("summary"));
             }
         }
         "task.update" => {
@@ -1569,9 +1878,16 @@ fn handle(b: &mut Bar, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> 
     let done = LRESULT(0);
     match msg {
         tour::WM_TOUR => {
-            if let Some(text) = tour::EXAMPLES.get(wparam.0) {
-                try_example(b, text);
-                redraw(b);
+            match wparam.0 {
+                tour::PICK_BEST => send(b, json!({"type": "setup.quality", "quality": "best"})),
+                tour::PICK_LIGHT => send(b, json!({"type": "setup.quality", "quality": "light"})),
+                tour::ADD_KEY => ask_key(b, planner_key(b)),
+                i => {
+                    if let Some(text) = tour::EXAMPLES.get(i) {
+                        try_example(b, text);
+                        redraw(b);
+                    }
+                }
             }
             Some(done)
         }
@@ -1640,6 +1956,12 @@ fn handle(b: &mut Bar, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> 
                         b.caption = None;
                         b.caption_out = None;
                     }
+                    if let Some(u) = b.upd.as_mut() {
+                        u.shown += (u.pct - u.shown) * (1.0 - (-dt / 0.35).exp());
+                        if u.out.is_some_and(|t| t.elapsed().as_secs_f32() >= UPD_CLOSE_S) {
+                            b.upd = None;
+                        }
+                    }
                 }
                 T_ASIDE => {
                     // SAFETY: our own window's style and timer.
@@ -1658,6 +1980,16 @@ fn handle(b: &mut Bar, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> 
                     }
                     paint_now(b);
                     return Some(done);
+                }
+                T_UPDCARD => {
+                    // SAFETY: our own timer.
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), T_UPDCARD);
+                    }
+                    if let Some(u) = b.upd.as_mut() {
+                        u.out = Some(Instant::now());
+                    }
+                    redraw(b);
                 }
                 T_CAPTION => {
                     // SAFETY: our own timer.
@@ -1991,6 +2323,61 @@ mod tests {
         .unwrap();
         let png = s.encode_png().unwrap();
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    }
+
+    /// Frames of the update card (ECHO_UPD_PREVIEWS): each phase over time.
+    #[test]
+    #[ignore]
+    fn write_update_previews() {
+        let _ = freefall_windows::win::init();
+        let dir = std::path::PathBuf::from(std::env::var("ECHO_UPD_PREVIEWS").expect("set ECHO_UPD_PREVIEWS"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ago = |s: f32| Instant::now().checked_sub(Duration::from_secs_f32(s)).unwrap();
+        // (name, phase, title, shown, since open, since phase, since close)
+        let mut cases: Vec<(String, UpdPhase, &str, f32, f32, f32, Option<f32>)> = Vec::new();
+        for (i, t) in [0.04f32, 0.10, 0.16, 0.24, 0.32, 0.6, 1.0].iter().enumerate() {
+            cases.push((format!("a{i}"), UpdPhase::Busy, "Checking for updates", 0.0, *t, *t, None));
+        }
+        for (i, (sh, t)) in [(0.04f32, 1.2f32), (0.18, 1.6), (0.37, 2.0), (0.52, 2.4), (0.71, 2.8), (0.88, 3.2), (1.0, 3.6)].iter().enumerate() {
+            cases.push((format!("b{i}"), UpdPhase::Progress, "Updating to v1.0.4", *sh, *t, *t - 1.0, None));
+        }
+        for (i, t) in [0.0f32, 0.3, 0.6, 0.9].iter().enumerate() {
+            cases.push((format!("c{i}"), UpdPhase::Busy, "Installing… back in a few seconds", 1.0, 4.0 + t, *t, None));
+        }
+        for (i, t) in [0.02f32, 0.08, 0.14, 0.2, 0.28, 0.36, 0.46, 0.6, 0.8, 1.2].iter().enumerate() {
+            cases.push((format!("d{i}"), UpdPhase::Done, "Updated to v1.0.4!", 1.0, 0.5 + t, *t, None));
+        }
+        for (i, t) in [0.04f32, 0.1, 0.16, 0.22, 0.28, 0.33].iter().enumerate() {
+            cases.push((format!("e{i}"), UpdPhase::Done, "Updated to v1.0.4!", 1.0, 3.0, 2.6, Some(*t)));
+        }
+        cases.push(("f0".into(), UpdPhase::Failed, "The download stopped. Try again in a bit", 0.4, 2.0, 1.0, None));
+        for (name, phase, title, shown, at, ph, out) in cases {
+            let b = Bar {
+                link_state: LinkState::Up,
+                started: Some(ago(at)),
+                upd: Some(UpdCard {
+                    phase,
+                    title: title.into(),
+                    pct: shown,
+                    shown,
+                    at: ago(at),
+                    phase_at: ago(ph),
+                    out: out.map(ago),
+                }),
+                ..Default::default()
+            };
+            let (w, h, _) = compose(&b, 2.0, None).unwrap();
+            let (wi, hi) = (w.ceil() as i32 + 40, h.ceil() as i32 + 40);
+            let mut s = Surface::new_software(wi, hi).unwrap();
+            s.draw(|pen| {
+                pen.round_rect(0.0, 0.0, wi as f32, hi as f32, 0.0, pen.solid(Rgba::hex(0x2B2F3A, 1.0)));
+                pen.transform(windows_numerics::Matrix3x2::translation(20.0, 20.0));
+                compose(&b, 2.0, Some(pen))?;
+                Ok(())
+            })
+            .unwrap();
+            paint::save_png(&s, &dir.join(format!("{name}.png"))).unwrap();
+        }
     }
 
     /// Render orb v2 previews (Idle, Listening quiet, Listening loud, Paused)

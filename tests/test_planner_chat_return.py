@@ -695,3 +695,26 @@ def test_the_cli_reads_the_bundle_id_only_when_one_app_takes_the_keys(front, ref
     brain._refocus_target = refocus
     brain.cfg = BrainConfig(app_client=app_client)
     assert asyncio.run(brain.front_bundle()) == expect
+
+
+def test_echo_return_after_typing_only_a_cell_range_applies_it(monkeypatch):
+    # Echo (2026-12-21): a Sheets chart's unnamed "data range" box asked on Return.
+    as_brain_host(monkeypatch, "windows")
+    box = el(1, "field", None, 0, 0)
+    for typed, asks in (("A1:B6", False), ("Hoja 1!A1:B7,D1:D7", False), ("hello there", True)):
+        g = SafetyGate(decider=FakeDecider({"risk": 0.0}), threshold=0.6, platform="windows")
+        g.typed_line = typed
+        g.in_spreadsheet = lambda: True
+        v = asyncio.run(g.assess(parse_line("press enter"), targets=[box], app="win:msedge"))
+        assert (v.action == "confirm") is asks, (typed, v)
+
+
+def test_echo_a_cell_like_message_in_a_chat_still_asks(monkeypatch):
+    # Echo (2026-12-21 review): "USD500" typed in WhatsApp was sent without asking.
+    as_brain_host(monkeypatch, "windows")
+    box = el(1, "field", "Type a message", 0, 0)
+    for typed in ("USD500", "B2", "Q4"):
+        g = SafetyGate(decider=FakeDecider({"risk": 0.0}), threshold=0.6, platform="windows")
+        g.typed_line = typed
+        v = asyncio.run(g.assess(parse_line("press enter"), targets=[box], app="win:whatsapp"))
+        assert v.action == "confirm", (typed, v)

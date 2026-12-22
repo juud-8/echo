@@ -137,7 +137,7 @@ def test_anthropic_thinking_override_and_adaptive_max_tokens():
     assert payload["max_tokens"] == 400
 
 
-def test_next_cloud_streams_lines_and_keeps_2000_tokens_for_adaptive():
+def test_next_cloud_streams_lines_and_keeps_3000_tokens_for_adaptive():
     async def run():
         seen: list[str] = []
         recorded_kw: dict = {}
@@ -159,13 +159,13 @@ def test_next_cloud_streams_lines_and_keeps_2000_tokens_for_adaptive():
         assert lines == ['click @"Settings"', 'click @"Video"']
         assert end == "done"
         assert said == "ok"
-        assert recorded_kw["max_tokens"] == 2000
+        assert recorded_kw["max_tokens"] == 3000
         assert recorded_kw["thinking"] is None
 
     asyncio.run(run())
 
 
-def test_next_cloud_uses_400_tokens_only_when_thinking_off():
+def test_next_cloud_uses_1800_tokens_only_when_thinking_off():
     async def run():
         recorded_kw: dict = {}
 
@@ -180,7 +180,7 @@ def test_next_cloud_uses_400_tokens_only_when_thinking_off():
         lines, end, said, _ = await owl_plan.next_cloud(planner, FakeProvider(), frame, [], thinking="off")
         assert lines == []
         assert end == "done"
-        assert recorded_kw["max_tokens"] == 400
+        assert recorded_kw["max_tokens"] == 1800
         assert recorded_kw["thinking"] == "off"
 
     asyncio.run(run())

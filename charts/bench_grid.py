@@ -22,7 +22,7 @@ PANELS = [
     ("Search the web", FF, "ms", False, [("Echo", 2785, True), ("Freefall", 3057, False)]),
     ("Click a button", FF, "ms", False, [("Echo", 2735, True), ("Freefall", 2988, False)]),
     ("Find on screen", FF + ", success", "%", True, [("Echo", 100.0, True), ("Freefall", 0.0, False)]),
-    ("Real desktop tasks", "16 tasks, total time vs a person", "s", False, [("Echo", 100.1, True), ("Person", 351.0, False)]),
+    ("Real desktop tasks", "16 tasks, one round, vs estimate", "s", False, [("Echo", 100.1, True), ("Person (est.)", 351.0, False)]),
 ]
 # Row 2: every vision model we ran on the same 72 Windows 11 targets (best setting of each).
 MODELS = [  # label, accuracy %, median ms per click, is_echo
@@ -41,7 +41,7 @@ WIDE = [
 ]
 
 SOURCES = ("Top row: Freefall's own benchmark harness (github.com/walidboulanouar/freefall, BENCHMARKS.md). Echo ran the same "
-           "scenarios on Windows 11; Freefall numbers are the ones it publishes. Person: a skilled user doing the same 16 tasks. Bottom row: open models ran locally "
+           "scenarios on Windows 11; Freefall numbers are the ones it publishes. Person: our estimate for a skilled user, not timed. Bottom row: open models ran locally "
            "(llama.cpp, Vulkan) on the same PC, Gemini through its API; same 72 targets for all, each model is shown at its best setting.")
 
 

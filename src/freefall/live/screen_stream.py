@@ -125,6 +125,21 @@ def _visually_same(sig_a: bytes | None, sig_b: bytes | None, *, max_changed_frac
     return (changed / len(sig_a)) <= max_changed_frac
 
 
+_checks_waiting = 0  # step checks on the local model right now
+
+
+@contextlib.contextmanager
+def checks_first():
+    """No new screen read-ahead while a step check waits. 2026-12-21: three read-aheads in a
+    row (1.2 s each) made the check miss its 2.5 s limit, and Echo planned the step again."""
+    global _checks_waiting
+    _checks_waiting += 1
+    try:
+        yield
+    finally:
+        _checks_waiting -= 1
+
+
 class ClickPrewarm:
     """One cancellable read of the latest screen, only while a cloud plan is pending.
 
@@ -269,6 +284,8 @@ class ClickPrewarm:
     async def _read(self, ring, frame, sig: bytes | None):
         try:
             payload = await asyncio.to_thread(self._body, frame)
+            while _checks_waiting:
+                await asyncio.sleep(0.03)
             newest = ring.newest()
             if newest is None or self.read is not asyncio.current_task():
                 return

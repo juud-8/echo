@@ -6,7 +6,7 @@ Two kinds, chosen by the grounder spec:
   versions): its own raw prompt, `click XXX YYY` on a 0-999 grid, and a second
   look at a close-up around the first answer (the author's from_screen()).
 - "minicpm:http://127.0.0.1:8092/v1" — MiniCPM-o 4.5 with our click LoRA,
-  turned on for this request only ("lora" scale 1). The glasses' requests send
+  turned on for this request only ("lora" scale 1). Other requests send
   no "lora" field, so they keep the original model.
 """
 
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import math
+import os
 import re
 from io import BytesIO
 
@@ -123,17 +124,22 @@ async def _has_lora(client: httpx.AsyncClient) -> bool:
         if r.status_code == 200:
             adapters = r.json()
             has = isinstance(adapters, list) and len(adapters) > 0
-            _SERVER_HAS_LORA[key] = has
+            if has:  # a "no" is asked again: the server can be swapped for one with the LoRA
+                _SERVER_HAS_LORA[key] = has
             return has
     except Exception:
         pass
     return True
 
 
-def minicpm_request(images, prompt, grammar, tokens, *, scores=False, use_lora=True):
+def minicpm_request(images, prompt, grammar, tokens, *, scores=False, use_lora=True, slot=1):
     return {
         "messages": [{"role": "user", "content": [*images, {"type": "text", "text": prompt}]}],
         "max_tokens": tokens, "temperature": 0, "cache_prompt": True, "grammar": grammar,
+        # Echo: slot 0 keeps the whole screen (the prewarm and the click it is for must
+        # share a slot, or the click reads the image again: ~1.2 s, not ~0.2 s), slot 1
+        # takes zoom crops and checks, slot 2 the live stream (omnistream.STREAM_SLOT).
+        **({"id_slot": slot} if os.environ.get("ECHO_STREAM_URL") else {}),
         "chat_template_kwargs": {"enable_thinking": False},
         **({"lora": [{"id": 0, "scale": 1.0}]} if use_lora else {}),
         **({"logprobs": True} if scores else {}),
@@ -142,7 +148,8 @@ def minicpm_request(images, prompt, grammar, tokens, *, scores=False, use_lora=T
 
 def minicpm_body(full, target, *, scores=False, detail=False, use_lora=True):
     prompt = MINICPM_PROMPT.format(t=target.strip().rstrip("."))
-    return minicpm_request([minicpm_image(full, detail=detail)], prompt, grammars.GROUND, 12, scores=scores, use_lora=use_lora)
+    return minicpm_request([minicpm_image(full, detail=detail)], prompt, grammars.GROUND, 12, scores=scores, use_lora=use_lora,
+                           slot=1 if detail else 0)
 
 
 def digit_confidence(choice):

@@ -18,6 +18,7 @@ import asyncio
 from collections import OrderedDict
 from difflib import SequenceMatcher
 import hashlib
+import logging
 import re
 import time
 import unicodedata
@@ -31,6 +32,8 @@ from ..providers.base import Message
 from ..types import Frame
 from .pending import same_patch
 from .screen_stream import ClickPrewarm
+
+log = logging.getLogger("freefall.live.resolve")
 
 TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"}
 BUTTON_ROLES = {
@@ -258,8 +261,14 @@ class Found:
         return {"x": self.x, "y": self.y, "label": self.label, "via": self.via, "ms": round(self.ms, 1)}
 
 
+# What the Windows client lists as the value of a switch, checkbox, tab or radio button.
+STATES = frozenset({"on", "off", "partly on", "selected", "not selected"})
+
+
 def candidate_text(c: dict) -> str:
-    return " ".join(str(c.get(k) or "") for k in ("title", "label", "placeholder", "id", "value"))
+    # A state is no name: "Office" matched every switch that was "off", "Notes" every tab "not selected".
+    keys = ("title", "label", "placeholder", "id", *(() if c.get("value") in STATES else ("value",)))
+    return " ".join(str(c.get(k) or "") for k in keys)
 
 
 def describe(c: dict) -> str:
@@ -611,11 +620,13 @@ class SwoopGrounder(_LocalCooldown):
         self.transport = transport
         self.fallback = fallback
         self._down = False
+        self.down = False  # the last lookup got no answer from the server (not "it is not there")
 
     async def locate(self, target: str, frame: Frame) -> tuple[int, int] | None:
         from . import swoop
 
         pt = None
+        self.down = False
         if not self._down:
             if self.warmer:
                 # Reuse the exact KV-cached frame (or briefly await a >65%-done matching
@@ -637,11 +648,15 @@ class SwoopGrounder(_LocalCooldown):
                         )
                     else:
                         pt = await swoop.swoop_locate(client, frame, target, zoom=self.zoom, capture_crop=self.capture_crop)
+            except httpx.HTTPError as exc:
+                self._down = True
+                log.warning("click finder: no answer for %r: %s", target[:60], type(exc).__name__)
             except Exception:
                 self._down = True
-                pt = None
+                log.exception("click finder failed on %r", target[:60])
         if pt is None and self.fallback is not None:
             return await self.fallback.locate(target, frame)
+        self.down = pt is None and self._down
         return pt
 
 

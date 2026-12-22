@@ -13,12 +13,13 @@ Echo combines a lightweight Rust Windows desktop companion (floating top orb + c
 ## Install (Windows 11 x64)
 
 1. Download and run **`EchoSetup.exe`** from the [Releases](../../releases) page. One click: it installs per-user into `%LOCALAPPDATA%\Echo` (no administrator rights) and opens Echo.
-2. On first launch Echo downloads its own models in the background, matched to your GPU, with progress under the cloud at the top of your screen:
-   - **12 GB+ VRAM**: `Echo Vision 1 Q8_0` (`8.1 GB`, `83.3%` click accuracy) + `mmproj-F16`
-   - **8 to 11 GB VRAM**: `Echo Vision 1 Q4_K_M` (`4.7 GB`, `80.6%`) + `mmproj-F16`
+2. A short animated tour shows the basics while Echo downloads its models in the background. In it you pick the vision model; the one that fits your GPU is already selected:
+   - **Best** (12 GB+ VRAM): `Echo Vision 1 Q8_0` (`8.1 GB`, `83.3%` click accuracy) + `mmproj-F16`
+   - **Light** (8 to 11 GB VRAM): `Echo Vision 1 Q4_K_M` (`4.7 GB`, `80.6%`) + `mmproj-F16`
+   - **NVIDIA**: llama.cpp's CUDA build is downloaded too (new and not tested on our own hardware yet; Echo goes back to Vulkan if it doesn't start)
    - **Voice (CPU)**: Parakeet v3 speech recognition + Kokoro-82M voice
-3. Right-click the cloud, open **API keys** and paste the key for your planner. If you ask for something before adding one, Echo opens that field for you. Keys are encrypted with Windows DPAPI (`%APPDATA%\Echo\keys.dpapi`) and never logged.
-4. Click the cloud or press **Ctrl+Alt+Space** and say what you need. A short tour shows the basics the first time (it's under **How to use Echo** in the menu too). While Echo works, **Stop** ends the task.
+3. Add the API key for your planner in the tour, or later: right-click the cloud and open **API keys**. If you ask for something before adding one, Echo tells you and opens that field. Keys are encrypted with Windows DPAPI (`%APPDATA%\Echo\keys.dpapi`) and never logged.
+4. Click the cloud or press **Ctrl+Alt+Space** and say what you need. (The tour is under **How to use Echo** in the menu too.) While Echo works, **Stop** ends the task.
 5. Updates: Echo checks for new versions by itself and tells you. Say "update yourself" or right-click and pick **Install the update**. On 1.0.2 or older, pick **Check for updates** once to get there.
 
 ### Use it from your iPhone
@@ -56,6 +57,12 @@ Thinking is kept at its lowest: off on routine steps, `low` only to recover from
 
 - **UIA-First + Local Vision Grounding**: Resolves **88–96%** of real desktop clicks directly through Windows UI Automation (`~172 ms` average, 0 GPU) and falls back to single-file **Echo Vision 1** running locally on Vulkan (`220–345 ms` single-pass, `80.6–83.3%` with zoom).
 - **Streaming Whole-Task Execution**: Executes safe action batches as tokens arrive from the planner, cutting cloud planner calls by **52%** (`1.69` calls/task average) and reaching **0 planner calls** for instant commands and Experience Replay workflows.
+- **Live screen stream, one local model**: Echo Vision 1 also watches the screen as a stream of about one frame a second, to check that each step worked. The same loaded copy does the clicks and the stream (`~10.1 GB` VRAM for Best, `~6.9 GB` for Light).
+- **Creative apps by script**: Blender, Photoshop and After Effects are worked with a script instead of clicking through their menus. The script is checked first: it can only change the scene or document, only use your own folders, and never overwrites your files. After Effects is new and only lightly tested.
+- **Ready-made timeline for Premiere Pro and DaVinci Resolve**: Echo puts your clips in order, already cut, in a timeline file that both programs import. New and only lightly tested.
+- **Knows popular apps**: shortcuts and tips for more than 30 apps (Office, Google Docs and Sheets, browsers, chat, Spotify, Figma, CapCut and more). Only the ones that fit your request are used.
+- **Click by name, and warnings**: say "click Export" or "File, then Save As" and Echo clicks straight away when that name is on screen, in any app. When a warning pops up, it reads it, fixes the cause and carries on.
+- **Menus, scrolling, switches**: goes through a whole menu path (File > Export > ...) in one step, scrolls pages and lists, and reads what a field holds and whether a switch is on. If a button ignores a click, Echo presses it another way once.
 - **Takeover = Pause & Hard Kill Switch**: Move your mouse or press a key at any moment to take back control immediately. Press **`Esc` twice** to stop everything instantly.
 - **Companion Cursor & Top Orb**:
   - Minimal floating top orb with smooth mic-reactive breathing and zero screen-clutter text underneath.
@@ -71,17 +78,37 @@ Thinking is kept at its lowest: off on routine steps, `low` only to recover from
 
 All Echo measurements below were recorded end-to-end on real **Windows 11** desktop apps (AMD RX 7800 XT 16 GB Vulkan) with independent file/OS/window verification checks.
 
+![Echo 1.0.4 against 1.0.3: average 25 s before, 10 s now](charts/echo-1.0.4.png)
+
+**1.0.4 against 1.0.3**, on the same PC with the same AI models, both starting with nothing learned. The average is over the 7 tasks that 1.0.3 usually finished, taking the middle of three runs: 25 s before, 9.6 s now (62% less time).
+
+| Task | 1.0.3 | 1.0.4 |
+| :--- | ---: | ---: |
+| Photoshop: new canvas, draw, undo, save | 49 s | 17 s |
+| VS Code: write and run a script | 43 s | 11 s |
+| Calculator to Notepad, saved | 18 s | 9 s |
+| Sort files into folders | 18 s | 4 s |
+| Explorer: rename and undo | 20 s | 8 s |
+| OBS: read the video settings | 14 s | 15 s |
+| Move files | 12 s | 3 s |
+| Paint: resize a canvas | failed 3 of 3 | 15 s |
+| Blender: red cube | failed 2 of 2 | 7 s |
+
+On these 9 tasks 1.0.4 finished 27 of 27 runs, 1.0.3 finished 20 of 26. These are tasks we worked on while building 1.0.4, so expect less on something completely new. Fixing a failing test in VS Code was not run again on the final build: 1.0.3 and an earlier 1.0.4 build both failed it 2 times out of 3.
+
+### Earlier measurements
+
 ![Echo benchmarks](charts/echo-benchmarks.png)
 
-Top row: Freefall's own speed benchmark (Freefall's numbers are the ones it publishes) and 16 real desktop tasks against a skilled person. Bottom row: every vision model we ran, on the same 72 Windows 11 targets and the same PC, each at its best setting.
+Top row: Freefall's own speed benchmark (Freefall's numbers are the ones it publishes) and 16 real desktop tasks against estimated times for a skilled person. Bottom row: every vision model we ran, on the same 72 Windows 11 targets and the same PC, each at its best setting.
 
 ### Summary Table
 
 | Metric | Echo Release Result | Notes & Source |
 |---|---|---|
-| **Core Desktop Suite (16 tasks)** | **16 / 16 (100.0%)**, `100.1 s` total | `3.51×` faster than skilled human baseline (`351.0 s`); `1.69` planner calls/task; `96.2%` UIA clicks |
+| **Core Desktop Suite (16 tasks)** | **16 / 16 (100.0%)**, `100.1 s` total | one round; `3.51×` faster than our estimate for a skilled person (`351.0 s`, estimated, not timed); `1.69` planner calls/task; `96.2%` UIA clicks |
 | **Broadened Windows Suite (10 tasks)** | **9 / 10 (90.0%)** | Includes 5 WAA-ported pilot tasks (`5/5`, indicative subset only — not apples-to-apples with the 154-task WAA VM); sole miss is elevated Task Manager (UIPI respected) |
-| **Live Voice Suite (9 tasks, Adaptive EOT)** | **8 / 9 (88.9%)**, `1,172 ms` median `end_to_first` | `0` false early cuts; `100%` UIA clicks (`61 ms` avg); `2.68×` faster than human on passing tasks |
+| **Live Voice Suite (9 tasks, Adaptive EOT)** | **8 / 9 (88.9%)**, `1,172 ms` median `end_to_first` | `0` false early cuts; `100%` UIA clicks (`61 ms` avg); `2.68×` faster than the estimated human time on passing tasks |
 | **Echo Vision 1 `Q8_0` (72 Win11 targets)** | **83.3% (60/72)** Zoom / **77.8% (56/72)** Single | `8.11 GB` GGUF, `~10.6 GB` VRAM on RX 7800 XT Vulkan; `345 ms` med single-pass, `1,142 ms` med zoom |
 | **Echo Vision 1 `Q4_K_M` (72 Win11 targets)** | **80.6% (58/72)** Zoom / **70.8% (51/72)** Single | `4.68 GB` GGUF, `~7.1 GB` VRAM; `220 ms` med single-pass, `825 ms` med zoom |
 | **Local Voice TTS (Kokoro-82M ONNX CPU)** | `~400–580 ms` synthesis, 24 kHz | `af_heart` voice, `misaki[en]` dictionary G2P (`fallback=None`), zero GPL dependencies |
@@ -135,11 +162,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File installer\build_installer.ps
 ```text
 ├── src/freefall/          # Python brain: streaming planner, UIA resolver, safety gate, voice & replay
 ├── clients/               # Rust workspace: Windows UIA/capture/input engine + Echo top orb & companion cursor
-├── bridge/                # Local & Tailscale WebSocket bridge, Freefall service manager, local model launcher
+├── bridge/                # Local WebSocket bridge, Freefall service manager, local model launcher
 ├── local-ai/              # Local CPU speech server (Parakeet v3 STT + Kokoro-82M ONNX TTS)
 ├── installer/             # Inno Setup 6 script, DPAPI key store, model list for the first-run download
 ├── charts/                # Benchmark chart generator and release figures
 ├── tests/                 # Unit and integration test suite
+├── licenses/              # Licence texts of what ships in the installer
 ├── MODEL-CARD.md          # Echo Vision 1 model card and quantization benchmarks
 ├── CREDITS.md             # Third-party attributions and license boundary notices
 └── LICENSE                # MIT License

@@ -1,44 +1,18 @@
 """Curated Windows per-app tips for Echo (Gemini Live and Holo4).
 
 Keys match ``freefall.live.skills.program()`` outputs on Windows (lowercase
-executable stem without ``.exe``). Every tip line is under 160 characters,
+executable stem without ``.exe``). Every line below is under 160 characters,
 passes ``freefall.live.skills.clean()`` without tripping ``UNSAFE``, and uses
 only key names accepted by ``holo.py``, ``commands.py``, and the Windows Rust
-client ``clients/windows/src/keys.rs`` (notably ``forwarddelete`` for the
-Windows Delete key, avoiding ``delete`` which maps to Backspace in ``keys.rs``).
+client ``clients/windows/src/keys.rs`` (``delete`` is the Del key there).
 
-Merge with existing seed tips via ``BUILTINS | APP_TIPS`` (or query
-``APP_TIPS.get(skills.program(front_program), [])``).
+The lists of app_tips_add.py and app_tips_apps.py are merged in at the bottom;
+``Skills.tips()`` picks the lines a request gets.
 """
 
 from __future__ import annotations
 
 APP_TIPS: dict[str, list[str]] = {
-    # Adobe Premiere Pro 2026 (Adobe Premiere Pro.exe, v26.2.2)
-    "adobe premiere pro": [
-        "Panels: shift+1 Project, shift+2 Source, shift+3 Timeline, shift+4 Program Monitor, shift+5 Effect Controls, shift+7 Effects.",
-        "Undo: ctrl+z. Redo: ctrl+shift+z. Save project: ctrl+s. Confirm save when asterisk disappears from the top title bar.",
-        "Fastest razor cut at playhead: focus Timeline (shift+3), press ctrl+k (targeted tracks) or ctrl+shift+k (all tracks). No click needed.",
-        "Confirm cut: a vertical split line appears across the clip at the blue playhead in the Timeline.",
-        "Tools: press v for Selection tool, c for Razor tool. Always press v again after using Razor so clicks select instead of cutting.",
-        "Ripple delete (remove selected clip and close gap): press shift+forwarddelete or Edit > Ripple Delete. Confirm later clips shift left.",
-        "Lift delete (leave gap): select clip and press forwarddelete or backspace. Confirm empty gap remains on track.",
-        "Playback and frame step: space plays or pauses; j, k, l shuttle reverse, stop, forward; left or right steps 1 frame; shift+left or shift+right steps 5.",
-        "Jump playhead: home goes to sequence start, end to sequence end, up and down jump to previous and next edit points.",
-        "Exact timecode jump: click blue timecode at top-left of Timeline, type digits (e.g. 000500 for five seconds), press enter. Confirm playhead moves.",
-        "Scale or Position: select clip in Timeline, press shift+5 (Effect Controls), expand Motion, click the blue number next to Scale or Position, type value, enter.",
-        "Avoid dragging Effect Controls scrubbers: single-click the blue numeric readout, type the exact number, press enter, and verify change in Program Monitor.",
-        "Lumetri Color (exposure and saturation): open Window > Lumetri Color (or Window > Workspaces > Color), then expand Basic Correction.",
-        "Adjust Lumetri Exposure or Saturation: click the blue value to the right of the slider, type number (Saturation neutral is 100), press enter.",
-        "Confirm color edit: verify the new number in Lumetri Color and visible brightness or color shift in Program Monitor.",
-        "Add sequence marker: press ctrl+shift+a to deselect clips, then press m at playhead. Press m again on the marker to edit Name or Comments.",
-        "Confirm marker: a small green marker icon appears in the Timeline ruler above the playhead.",
-        "Export still frame (no default Windows hotkey): click the Camera icon (Export Frame) at bottom of Program Monitor, set Name, Format, Path, click OK.",
-        "If Camera icon is hidden on Program Monitor: click the plus (+) Button Editor at bottom-right of Program Monitor and drag the Camera icon onto the bar.",
-        "Render and export video: press ctrl+m (File > Export > Media) to open Export mode. Verify File Name, Location, Format, Preset, then click Export.",
-        "Confirm export: watch the encoding progress bar reach completion and wait for the dialog to close before calling done.",
-        "Reset a messed-up layout: Window > Workspaces > Reset to Saved Layout. Deselect all clips with ctrl+shift+a.",
-    ],
     # Adobe Photoshop 2026 (Photoshop.exe, v27.10)
     "photoshop": [
         "Fastest universal search: press ctrl+f to open Discover panel. Type any menu command, tool, or Quick Action (like Select Subject) and click it.",
@@ -148,10 +122,14 @@ APP_TIPS: dict[str, list[str]] = {
 # Convenience alias matching skills.py naming style.
 TIPS = APP_TIPS
 
-# Echo: Neon's Brief-12 additions (Photoshop dialogs, Premiere project setup,
-# Explorer renames), verified against Adobe and Microsoft docs.
+# Echo: Neon's Brief-12 additions (Photoshop dialogs), verified against Adobe docs.
 from .app_tips_add import APP_TIPS_ADD as _ADD  # noqa: E402
 
 for _app, _tips in _ADD.items():
     APP_TIPS.setdefault(_app, [])
     APP_TIPS[_app] = list(APP_TIPS[_app]) + [t for t in _tips if t not in APP_TIPS[_app]]
+
+# Echo: the apps people use most (Premiere, CapCut, Office, chat, browsers, Windows' own...).
+from .app_tips_apps import APPS as _APPS  # noqa: E402
+
+APP_TIPS.update(_APPS)

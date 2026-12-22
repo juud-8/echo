@@ -22,7 +22,7 @@ from typing import Any
 
 from ..app_notes import AppStore
 from ..safety.gate import fast_name_ok
-from .skills import program
+from .skills import program, rank
 from .workflows import SCHEMA_VERSION, contains_sensitive, detect_win_lang
 
 SHIPPED_APP_MAPS = Path(__file__).with_name("app_maps_library.json")
@@ -146,8 +146,8 @@ class AppMapStore(AppStore):
                     routes.append(r.strip())
         if not routes:
             return []
-        words = set(re.findall(r"[a-z]{3,}", (request or "").lower()))
-        routes.sort(key=lambda r: -len(words & set(re.findall(r"[a-z]{3,}", r.lower()))))
+        if request:  # only the routes about what is asked
+            routes = rank(routes, request)
         return [f"Known route ({key}): {r}" for r in routes[:limit]]
 
     def observe_uia(

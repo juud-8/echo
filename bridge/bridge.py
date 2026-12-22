@@ -58,8 +58,6 @@ MODELS = {"haiku": "anthropic:claude-haiku-5-5", "luna": "openai:gpt-6-luna", "d
 HERE = Path(__file__).resolve().parent
 APP_EXE = HERE.parent / "app" / "Echo.exe"
 TOKEN_FILE = HERE / "token.txt"
-TAILSCALE = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tailscale" / "tailscale.exe"
-
 log = logging.getLogger("echo")
 
 # Echo: with ECHO_RECORD=1 (the user's own PC), every request and everything
@@ -80,6 +78,10 @@ def restore_cursor() -> None:
         import ctypes
 
         ctypes.windll.user32.SystemParametersInfoW(0x0057, 0, None, 0)  # SPI_SETCURSORS
+        # The helper also hides the cursor apps draw themselves (Magnification API).
+        mag = ctypes.windll.magnification
+        if mag.MagInitialize():
+            mag.MagShowSystemCursor(1)
     except Exception:  # noqa: BLE001
         pass
 
@@ -108,7 +110,7 @@ def load_token() -> str:
     return tok
 
 
-LOCAL_KINDS = {"app.quit", "app.update", "key.set", "voice.talk", "settings.get", "settings.set"}
+LOCAL_KINDS = {"app.quit", "app.update", "setup.quality", "key.set", "voice.talk", "settings.get", "settings.set"}
 
 
 _QUESTION_GOAL = re.compile(
@@ -130,6 +132,10 @@ _SELF_CTRL_BRIDGE: list[tuple[str, str]] = [
 
 
 UPDATE_MARK = "[[echo.update]]"  # owl_plan.UPDATE_MARK
+NOT_FOR_ME = "[[not a request]]"  # owl_plan.NOT_FOR_ME
+NEEDS_KEY = "[[needs key]]"  # owl_plan.NEEDS_KEY
+PLANNER_KEYS = {"haiku": ("ANTHROPIC_API_KEY", "Anthropic"), "luna": ("OPENAI_API_KEY", "OpenAI"),
+                "deepseek": ("DEEPSEEK_API_KEY", "DeepSeek")}
 
 
 def classify_self_control(text: str) -> str | None:
@@ -167,18 +173,6 @@ def new_token() -> str:
     tok = secrets.token_urlsafe(24)
     TOKEN_FILE.write_text(tok + "\n", encoding="utf-8")
     return tok
-
-
-def tailscale_dns() -> str | None:
-    """This PC's MagicDNS name (None when MagicDNS is off)."""
-    try:
-        out = subprocess.run([str(TAILSCALE), "status", "--json", "--peers=false"], capture_output=True,
-                             text=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
-        d = json.loads(out.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-    name = str((d.get("Self") or {}).get("DNSName") or "").rstrip(".")
-    return name if name and (d.get("CurrentTailnet") or {}).get("MagicDNSEnabled") else None
 
 
 def current_model() -> str:
@@ -252,26 +246,9 @@ def set_model(model: str) -> None:
     FREEFALL_CONFIG.write_text(_with_provider(text, MODELS[model]), encoding="utf-8")
 
 
-def tailscale_ip(wait_s: float = 30) -> str | None:
-    deadline = time.monotonic() + wait_s
-    while True:
-        try:
-            out = subprocess.run([str(TAILSCALE), "ip", "-4"], capture_output=True, text=True, timeout=10,
-                                 creationflags=subprocess.CREATE_NO_WINDOW)
-            ip = out.stdout.strip().splitlines()[0].strip() if out.returncode == 0 and out.stdout.strip() else ""
-            if ip.startswith("100."):
-                return ip
-        except (OSError, subprocess.SubprocessError, IndexError):
-            pass
-        if time.monotonic() >= deadline:
-            return None
-        time.sleep(2)
-
-
-
 def friendly_live_error(error):
     """Echo: a Live start/stop error the user can act on, for the PC bar,
-    the phone and the glasses (the raw one names WebSocket close codes)."""
+    the bar (the raw one names WebSocket close codes)."""
     if not error:
         return error
     e = str(error)
@@ -347,7 +324,7 @@ class Hub:
 
     def status(self) -> dict:
         return {"type": "status", "engine": ENGINE, "busy": self.busy,
-                "live": bool(self.ff and self.ff.live), "voice": bool(self.ff and self.ff.voice),
+                "live": bool(self.ff and self.ff.live and not self.ff.quiet), "voice": bool(self.ff and self.ff.voice),
                 "recording": bool(self.ff and self.ff.recording),
                 "task_id": self.task_id if self.busy else None}
 
@@ -360,6 +337,25 @@ class Hub:
 
     # --- Freefall events -> phone messages --------------------------------
     async def on_ff_event(self, ev: dict) -> None:
+        # Overheard talk, not a request: Echo rests without a word. Something typed was meant for Echo.
+        if any(NOT_FOR_ME in str(ev.get(f, "")) for f in ("text", "summary", "detail", "note")):
+            typed = time.monotonic() - getattr(self, "_typed_t", -1e9) < 60
+            for f in ("text", "summary", "detail", "note"):
+                if NOT_FOR_ME in str(ev.get(f, "")):
+                    ev[f] = "I didn't find a task in that." if typed else ""
+            if self.live_working and not typed:
+                await self.end_live_task()
+            if ev.get("ev") in ("say", "transcript") and not ev.get("text"):
+                return
+        # A spoken request, and no API key for the planner yet.
+        if any(NEEDS_KEY in str(ev.get(f, "")) for f in ("text", "summary", "detail", "note")):
+            await self.ask_for_key()
+            await self.end_live_task()
+            for f in ("text", "summary", "detail", "note"):
+                if NEEDS_KEY in str(ev.get(f, "")):
+                    ev[f] = ""
+            if ev.get("ev") in ("say", "transcript"):
+                return
         # The planner decided "update" meant Echo itself (owl_plan.UPDATE_MARK).
         if any(UPDATE_MARK in str(ev.get(f, "")) for f in ("text", "summary", "detail")):
             if time.monotonic() - getattr(self, "_update_asked", 0.0) > 15:
@@ -421,7 +417,9 @@ class Hub:
                     "label": shown_detail,
                 })
                 self._schedule_pause_expiry(tid)
+                self._quiet_hold()
             elif lbl in ("Thinking", "Working"):
+                self._quiet_hold()
                 was_paused = getattr(self, "paused", False)
                 if was_paused:
                     self.paused = False
@@ -479,7 +477,13 @@ class Hub:
         elif kind == "live":
             if not ev.get("on"):
                 self.live_phone = None
+            quiet = self.ff is not None and self.ff.quiet
+            if quiet and ev.get("on"):  # only for a typed request: the bar's Live stays off
+                return
             await asyncio.to_thread(self.local_model.live_changed, bool(ev.get("on")))
+            if quiet:
+                self.ff.quiet = False
+                await self.typed_done(ok=False)
             await self.broadcast({"type": "live.state", "on": bool(ev.get("on")), "error": friendly_live_error(ev.get("error"))})
             await self.publish_status()
         elif kind == "voice.level":
@@ -502,6 +506,8 @@ class Hub:
             if role == "agent" and text.strip():
                 self._last_task_ok = True
                 self._last_task_t = time.monotonic()
+                await self.typed_done(summary=text[:300])
+                self._quiet_hold(180.0 if text.rstrip().endswith("?") else 20.0)  # time to answer it
             if role == "agent" and text.rstrip().endswith(("?", "\uff1f")):
                 ask_msg: dict = {"type": "ask", "id": tid, "text": text[:300]}
                 choices = ev.get("choices")
@@ -522,6 +528,10 @@ class Hub:
                 await self.broadcast({"type": "task.done", "id": tid, "ok": False, "summary": "Stopped on the PC"})
                 self.task_id = None
             self.live_phone = None
+            if self.ff is not None:
+                self.ff.quiet = False
+            await self.end_live_task()
+            await self.typed_done(ok=False)
             await self.broadcast({"type": "live.state", "on": False, "error": None})
             await self.publish_status()
         elif kind == "error":
@@ -532,7 +542,10 @@ class Hub:
         if self.ff is None or self.busy:
             return
         tid = "pc-" + uuid.uuid4().hex[:8]
+        if await self.start_typed(tid, text):
+            return
         self.task_id = tid
+        await asyncio.to_thread(self.local_model.start, False)
         if not await self.ff.send({"op": "task", "text": text}):
             log.warning("Freefall is not ready: task from the tray dropped")
             return
@@ -540,6 +553,69 @@ class Hub:
         log.info("Task %s started from the tray (%d chars)", tid, len(text))
         await self.broadcast({"type": "task.update", "id": tid, "state": "running", "label": "Starting"})
         await self.publish_status()
+
+    async def start_typed(self, tid: str, text: str) -> bool:
+        """A typed request while Live is off: the same brain as Live, with the microphone closed.
+        It goes off again by itself a little after the task. False: it could not start."""
+        ff = self.ff
+        if len(text) > 4000 or ff.quiet:
+            return False
+        ff.quiet = True
+        try:
+            await asyncio.to_thread(self.local_model.start, False)
+            if await ff.send({"op": "live", "on": True, "speak": False, "source": "phone"}):
+                for _ in range(160):
+                    if ff.live or not ff.quiet:
+                        break
+                    await asyncio.sleep(0.05)
+                if ff.live and ff.quiet and await ff.send({"op": "live_text", "text": text}):
+                    log.info("Typed request %s started (%d chars)", tid, len(text))
+                    self._typed_tid = tid
+                    self._quiet_hold()
+                    await self.broadcast({"type": "task.update", "id": tid, "state": "running", "label": "Thinking"})
+                    return True
+        except Exception:  # noqa: BLE001
+            log.exception("typed request: Live did not start")
+        await ff.send({"op": "live", "on": False})
+        ff.quiet = False
+        return False
+
+    def _quiet_hold(self, seconds: float = 90.0) -> None:
+        """Keep the typed request's session open this long after the last sign of work."""
+        if self.ff is None or not self.ff.quiet:
+            return
+        if (old := getattr(self, "_quiet_timer", None)) is not None:
+            old.cancel()
+
+        async def off() -> None:
+            await asyncio.sleep(seconds)
+            while self.live_working or getattr(self, "paused", False):
+                await asyncio.sleep(2.0)
+            if self.ff.quiet:
+                await self.ff.send({"op": "live", "on": False})
+
+        self._quiet_timer = asyncio.create_task(off())
+
+    async def typed_done(self, ok: bool = True, summary: str = "") -> None:
+        """The typed request got its answer: whoever sent it hears that it is over."""
+        tid, self._typed_tid = getattr(self, "_typed_tid", None), None
+        if tid:
+            await self.broadcast({"type": "task.done", "id": tid, "ok": ok, "summary": summary})
+
+    async def ask_for_key(self) -> None:
+        """Say that Echo needs an API key, and open the key field (not again and again for talk it overhears)."""
+        name, prov = PLANNER_KEYS.get(current_model(), ("ANTHROPIC_API_KEY", "Anthropic"))
+        now = time.monotonic()
+        if now - getattr(self, "_key_asked", -1e9) < 60:
+            return
+        self._key_asked = now
+        await self.broadcast_local({"type": "note", "text": f"I need an {prov} API key to do that. Paste it in the menu."
+                                    .replace("an DeepSeek", "a DeepSeek")})
+        await self.broadcast_local({"type": "key.needed", "name": name})
+
+    def model_wanted(self) -> bool:
+        """The local click model must be running: Live is on, or a task is."""
+        return bool(self.ff and (self.ff.live or self.busy))
 
     async def set_voice(self, on: bool) -> bool:
         if self.ff is None:
@@ -551,19 +627,20 @@ class Hub:
 
     async def set_live(self, on: bool, speak: bool = False, phone: "Client | None" = None) -> bool:
         """Live on or off. With `phone`, Live hears that phone's microphone
-        (the glasses) and speaks back to it; the PC's microphone stays closed."""
+        and speaks back to it; the PC's microphone stays closed."""
         if self.ff is None:
             return False
         if on:
             if self.ff.live:
-                if phone is self.live_phone:
+                if phone is self.live_phone and not self.ff.quiet:
                     return True  # already on, same microphone
-                # Switch the microphone (PC <-> glasses): end this Live first.
+                # Switch the microphone (another client): end this Live first.
                 await self.ff.send({"op": "live", "on": False})
                 for _ in range(60):
                     if not self.ff.live:
                         break
                     await asyncio.sleep(0.05)
+            self.ff.quiet = False
             self.live_phone = phone
             await asyncio.to_thread(self.local_model.live_changed, True)
             return await self.ff.send({"op": "live", "on": True, "speak": speak,
@@ -642,6 +719,7 @@ class Hub:
     async def start_task(self, c: Client, msg: dict) -> None:
         text = str(msg.get("text", "")).strip()
         tid = str(msg.get("id") or uuid.uuid4())[:64]
+        self._typed_t = time.monotonic()
         history("typed", task=tid, text=text, model=current_model())
         if not text:
             await c.send({"type": "error", "message": "task.start needs text"})
@@ -653,21 +731,26 @@ class Hub:
                 await c.send({"type": "task.done", "id": tid, "ok": True, "summary": "Done."})
                 return
         fr = getattr(self, "first_run", None)
-        need = {"haiku": "ANTHROPIC_API_KEY", "luna": "OPENAI_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}.get(current_model())
+        need, prov = PLANNER_KEYS.get(current_model(), ("", ""))
         if fr is not None and need and need not in fr.saved_names():
             # No key for the chosen planner yet: the bar's box turns into a key field.
-            prov = {"ANTHROPIC_API_KEY": "Anthropic", "OPENAI_API_KEY": "OpenAI", "DEEPSEEK_API_KEY": "DeepSeek"}[need]
             await c.send({"type": "task.done", "id": tid, "ok": False,
-                          "summary": f"Add your {prov} API key in the menu that just opened."})
+                          "summary": f"I need an {prov} API key to do that. Paste it in the menu I just opened."
+                          .replace("an DeepSeek", "a DeepSeek")})
             await c.send({"type": "key.needed", "name": need})
             return
-        if self._is_duplicate_task(text):
+        if not c.local and self._is_duplicate_task(text):  # a phone can send twice; asking again on the PC means it
             log.info("Ignoring duplicate task.start %s (%r)", tid, text[:80])
             if not self.busy:
                 await c.send({"type": "task.done", "id": tid, "ok": True, "summary": "Done."})
             return
         if self.busy:
             await c.send({"type": "error", "message": "busy"})
+            return
+        fr = getattr(self, "first_run", None)
+        if fr is not None and fr.vision_missing():
+            await c.send({"type": "task.done", "id": tid, "ok": False, "summary": ""})
+            await c.send({"type": "note", "text": f"I'm still getting ready ({fr.message()['pct'] or 0}%). Ask me again when I'm done."})
             return
         self._last_task_text = text
         self._last_task_t = time.monotonic()
@@ -679,10 +762,15 @@ class Hub:
                 await c.send({"type": "error", "message": "Freefall is not ready yet"})
                 return
             log.info("Typed request sent to Live (%d chars)", len(text))
+            self._typed_tid = tid
+            self._quiet_hold()
             await c.send({"type": "task.update", "id": tid, "state": "live", "label": "Sent to Live"})
             return
         if self.ff is not None:
+            if await self.start_typed(tid, text):
+                return
             self.task_id = tid
+            await asyncio.to_thread(self.local_model.start, False)  # clicks need it, Live or not
             if not await self.ff.send({"op": "task", "text": text}):
                 await c.send({"type": "error", "message": "Freefall is not ready yet"})
                 return
@@ -822,6 +910,9 @@ class Hub:
                                   "engine": ENGINE, "features": FEATURES})
                     if self.ff is not None:
                         await c.send(self.status())
+                    if c.local and not getattr(self, "_announced", False):
+                        self._announced = True
+                        asyncio.create_task(self.announce_update(c))
                 elif kind == "ping":
                     await c.send({"type": "pong"})
                 elif kind == "task.start":
@@ -868,8 +959,8 @@ class Hub:
                         await c.send({"type": "error", "message": "Freefall is not ready yet"})
                 elif kind in ("live.start", "live.stop") and self.ff is not None:
                     phone = c if msg.get("source") == "phone" else None
-                    # Bar auto-listen must not steal an already-running phone/glasses Live session.
-                    if kind == "live.start" and msg.get("auto") and self.ff.live:
+                    # Bar auto-listen must not steal an already-running Live session.
+                    if kind == "live.start" and msg.get("auto") and self.ff.live and not self.ff.quiet:
                         await c.send({"type": "live.state", "on": True, "error": None})
                         continue
                     if not await self.set_live(kind == "live.start", bool(msg.get("speak")), phone):
@@ -906,6 +997,11 @@ class Hub:
                      "GEMINI_API_KEY": "Gemini"}.get(name, "API")
             await c.send({"type": "note", "text": f"{label} key saved" if ok else f"That doesn't look like a {label} key"})
             await self.broadcast_local(self.settings_msg())
+        elif kind == "setup.quality":
+            fr = getattr(self, "first_run", None)
+            if fr is not None:
+                await asyncio.to_thread(fr.set_quality, str(msg.get("quality", "")))
+                await self.broadcast_local(fr.message())
         elif kind == "app.update":
             asyncio.create_task(self.update(c))
         elif kind == "app.quit":
@@ -916,10 +1012,12 @@ class Hub:
             await self.ff.send({"op": "talk"})
         elif kind == "settings.get":
             await c.send(self.settings_msg())
+            if getattr(self, "first_run", None) is not None:
+                await c.send(self.first_run.message())
         elif kind == "settings.set":
             model = str(msg.get("model", ""))
             if model in MODELS and model != current_model() and self.ff is not None:
-                if self.busy or self.ff.live:
+                if self.busy or self.live_working or (self.ff.live and not self.ff.quiet):
                     await c.send({"type": "error", "message": "Stop the task or Live first"})
                     return
                 set_model(model)
@@ -935,6 +1033,8 @@ class Hub:
         if self.live_working:
             self.live_working = False
             await self.broadcast_local({"type": "task.done", "id": "live", "ok": True, "summary": ""})
+            await self.typed_done()
+            self._quiet_hold(20.0)
 
     def settings_msg(self) -> dict:
         fr = getattr(self, "first_run", None)
@@ -960,49 +1060,104 @@ class Hub:
             await asyncio.sleep(6 * 3600)
 
     async def update(self, c) -> None:
-        """Check for updates (Echo menu): the latest GitHub release, installed silently if newer."""
+        """Check for updates (Echo menu, or "update yourself"): the latest GitHub release,
+        installed silently if newer. The bar shows it as a card: a spinner while it
+        checks, a filling bar while it downloads, then a check or a cross."""
         import updater
 
-        async def label(text: str) -> None:
-            await c.send({"type": "task.update", "id": "update", "state": "running", "label": text})
+        async def card(phase: str, text: str, pct: float = 0.0) -> None:
+            await c.send({"type": "update.progress", "phase": phase, "text": text, "pct": pct})
 
-        async def done(ok: bool, text: str) -> None:
-            await c.send({"type": "task.done", "id": "update", "ok": ok, "summary": text})
-
-        await label("Checking for updates")
+        await card("check", "Checking for updates")
         try:
             info = await asyncio.to_thread(updater.check)
         except Exception as exc:  # noqa: BLE001
             log.warning("update check failed: %s", exc)
-            await done(False, "Couldn't reach GitHub to check for updates.")
+            await card("failed", "Couldn't reach GitHub")
             return
         if not info["newer"]:
-            await done(True, f"Echo is up to date (v{info['current']}).")
+            await card("latest", f"You're on the latest Echo (v{info['current']})")
             return
         if not updater.installed():
-            await done(True, f"Echo v{info['latest']} is out: github.com/{updater.REPO}/releases")
+            await card("latest", f"v{info['latest']} is on GitHub")
             return
         if self.busy:
-            await done(False, f"Echo v{info['latest']} is ready to install: finish the task first.")
+            await card("failed", "Finish the task, then update")
             return
         loop = asyncio.get_running_loop()
         last = [-1]
+        ver = info["latest"]
 
         def prog(pct: int) -> None:
-            if pct // 5 != last[0]:
-                last[0] = pct // 5
-                asyncio.run_coroutine_threadsafe(label(f"Updating to v{info['latest']} · {pct}%"), loop)
+            if pct != last[0]:
+                last[0] = pct
+                asyncio.run_coroutine_threadsafe(card("download", f"Updating to v{ver}", pct), loop)
 
+        await card("download", f"Updating to v{ver}", 0)
         try:
             exe = await asyncio.to_thread(updater.download, info["url"], prog)
         except Exception as exc:  # noqa: BLE001
             log.warning("update download failed: %s", exc)
-            await done(False, "The update download stopped. Try again in a bit.")
+            await card("failed", "Download stopped. Try again soon")
             return
-        log.info("Installing Echo v%s", info["latest"])
-        await done(True, f"Installing v{info['latest']}: Echo restarts by itself.")
-        await asyncio.sleep(1.0)
+        log.info("Installing Echo v%s", ver)
+        await card("install", "Installing… back in a few seconds", 100)
+        # The new version says it is in when it starts (see announce_update).
+        try:
+            (HERE / "logs" / "updated_from.txt").write_text(updater.current(), encoding="utf-8")
+        except OSError:
+            pass
+        await asyncio.sleep(1.6)
         updater.run_installer(exe)
+        if updater.TEST_API:
+            # Dev run: nothing installs; play the first start of the new version.
+            (HERE / "logs" / "updated_from.txt").write_text("0.0.0", encoding="utf-8")
+            await asyncio.sleep(2.5)
+            await self.announce_update(c, test_version=ver)
+            return
+        # The installer closes Echo within seconds; still here means it never started.
+        await asyncio.sleep(90)
+        await card("failed", "The update didn't start. Try again")
+
+    async def announce_update(self, c, test_version: str = "") -> None:
+        """The first start after an update: a check under the cloud, then what's new."""
+        import updater
+
+        marker = HERE / "logs" / "updated_from.txt"
+        last = HERE / "logs" / "last_version.txt"  # what ran here before, however it was updated
+        now = test_version or updater.current()
+
+        def read(f: Path) -> str:
+            try:
+                return f.read_text(encoding="utf-8").strip()
+            except OSError:
+                return ""
+
+        old = read(marker) or read(last)
+        if not old:
+            # 1.0.3 wrote neither. Its tour file is old; on a fresh install it is seconds old.
+            try:
+                if time.time() - (HERE.parent / "tour-seen").stat().st_mtime > 600:
+                    old = "1.0.3"
+            except OSError:
+                pass
+        try:
+            last.write_text(now, encoding="utf-8")
+            marker.unlink(missing_ok=True)
+        except OSError:
+            return  # it could not be remembered: don't say it at every start
+        if not old or old == now:
+            return
+        await asyncio.sleep(0.4 if test_version else 1.2)  # let the cloud appear first
+        await c.send({"type": "update.progress", "phase": "done", "text": f"Updated to v{now}!", "pct": 100})
+        try:
+            news = (HERE / "WHATSNEW.txt").read_text(encoding="utf-8").strip()
+        except OSError:
+            news = ""
+        if news:
+            await asyncio.sleep(3.4)  # after the card folds away
+            await c.send({"type": "note", "text": news})
+
 
     async def broadcast_local(self, msg: dict) -> bool:
         local = [c for c in self.clients if c.local]
@@ -1048,51 +1203,60 @@ async def main() -> None:
         tray.start()
     from first_run import FirstRun
 
+    async def restart_when_free() -> None:
+        while hub.busy or hub.live_working:  # never cut a task off
+            await asyncio.sleep(0.5)
+        await hub.ff.restart()
+
     def _models_ready() -> None:
         async def swap():
             import importlib
             import local_model as lm
             await asyncio.to_thread(hub.local_model.stop)
+            had_stream = bool(lm.STREAM_URL)
             importlib.reload(lm)
             hub.local_model = lm.LocalModel()
+            if hub.model_wanted():  # Live was already on: nothing else starts it (2026-12-21)
+                await asyncio.to_thread(hub.local_model.start)
             if hub.ff is not None:
                 if getattr(hub, "model_watch", None):
                     hub.model_watch.cancel()
-                hub.model_watch = asyncio.create_task(hub.local_model.watch(lambda: bool(hub.ff and hub.ff.live)))
+                hub.model_watch = asyncio.create_task(hub.local_model.watch(hub.model_wanted))
+            if lm.STREAM_URL and not had_stream and hub.ff is not None:
+                await restart_when_free()  # the brain reads the stream's address when it starts
             log.info("first run: local model switched on")
         hub.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(swap()))
 
     def _key_saved() -> None:
         if hub.ff is not None:
-            hub.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(hub.ff.restart()))
+            hub.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(restart_when_free()))
 
-    def _set_planner(model: str) -> bool:
-        if model not in MODELS or hub.ff is None or hub.busy or hub.ff.live:
-            return False
-        if model != current_model():
-            set_model(model)
-            log.info("Planner set to %s from Echo settings; restarting Freefall", MODELS[model])
-            hub.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(hub.ff.restart()))
-            hub.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(
-                hub.broadcast_local({"type": "settings", "model": model})))
-        return True
-
-    hub.first_run = FirstRun(_models_ready, _key_saved, current_model, _set_planner)
+    hub.first_run = FirstRun(_models_ready, _key_saved)
     async def _setup_progress() -> None:
         # First run: model download progress in the pill under the cloud.
         fr = hub.first_run
         last = None
-        while fr.state["phase"] == "downloading":
+        while fr.state["phase"] != "ready":
             st = fr.state
+            if st["phase"] == "error":
+                if last != "error":
+                    last = "error"
+                    await hub.broadcast_local(fr.message())
+                    why = st["error"]
+                    await hub.broadcast_local({"type": "task.done", "id": "setup", "ok": False, "summary": ""})
+                    await hub.broadcast_local({"type": "note", "text": why[:1].upper() + why[1:] if "disk" in why
+                                               else "The download stopped. It goes on at the next start."})
+                await asyncio.sleep(1.0)  # picking the other model starts it again
+                continue
             pct = int(st["done"] * 100 / st["total"]) if st["total"] else 0
             if pct != last:
                 last = pct
+                await hub.broadcast_local(fr.message())
                 await hub.broadcast_local({"type": "task.update", "id": "setup", "state": "running",
                                            "label": f"Getting Echo ready · {pct}%"})
             await asyncio.sleep(1.0)
-        ok = fr.state["phase"] == "ready"
-        await hub.broadcast_local({"type": "task.done", "id": "setup", "ok": ok,
-                                   "summary": "Echo is ready." if ok else "Download paused: it resumes next start."})
+        await hub.broadcast_local(fr.message())
+        await hub.broadcast_local({"type": "task.done", "id": "setup", "ok": True, "summary": "Echo is ready."})
 
     if hub.first_run.models:
         hub.first_run.start_downloads()
@@ -1112,7 +1276,7 @@ async def main() -> None:
     if hub.ff is not None:
         await hub.ff.start()
         log.info("Freefall service starting (engine freefall)")
-        hub.model_watch = asyncio.create_task(hub.local_model.watch(lambda: bool(hub.ff and hub.ff.live)))
+        hub.model_watch = asyncio.create_task(hub.local_model.watch(hub.model_wanted))
     else:
         log.info("Esc-twice kill switch: %s", "on" if esc.start() else "UNAVAILABLE")
         t0 = time.perf_counter()

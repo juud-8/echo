@@ -86,6 +86,13 @@ pub mod property {
     /// Cached too, each only when the system accepts it: they tell a dialog
     /// (`uia::is_dialog`), and an unknown one reads as "not a dialog".
     pub const DIALOG: [i32; 3] = [CLASS_NAME, WINDOW_IS_MODAL, IS_DIALOG];
+
+    pub const HAS_TOGGLE: i32 = 30041;
+    pub const TOGGLE_STATE: i32 = 30086;
+    pub const HAS_SELECTION_ITEM: i32 = 30036;
+    pub const IS_SELECTED: i32 = 30079;
+    /// Echo: whether a switch is on and which tab is selected.
+    pub const STATE: [i32; 4] = [HAS_TOGGLE, TOGGLE_STATE, HAS_SELECTION_ITEM, IS_SELECTED];
 }
 
 /// The window class of a classic Win32 dialog box (MessageBox, the common
@@ -107,6 +114,22 @@ pub const MAX_VALUE_CHARS: usize = 200;
 /// boxes only, never a password field, never anything under one.
 pub fn reads_value(control_type: i32, is_password: bool, under_password: bool) -> bool {
     !is_password && !under_password && matches!(control_type, control::EDIT | control::COMBO_BOX)
+}
+
+/// Echo: the state of a switch, checkbox, tab or radio button, listed as its
+/// value. `toggle` and `selected` are None when the element does not have the
+/// pattern: unknown is never told as "off". Rows of lists are left out.
+pub fn state_value(control_type: i32, toggle: Option<i32>, selected: Option<bool>) -> Option<&'static str> {
+    match toggle {
+        Some(0) => return Some("off"),
+        Some(1) => return Some("on"),
+        Some(_) => return Some("partly on"),
+        None => {}
+    }
+    if !matches!(control_type, control::RADIO_BUTTON | control::TAB_ITEM) {
+        return None;
+    }
+    selected.map(|s| if s { "selected" } else { "not selected" })
 }
 
 /// A field value as the table holds it: at most MAX_VALUE_CHARS characters.
@@ -665,6 +688,15 @@ mod tests {
         };
         other.patterns.default_action = true;
         assert!(plan_act(&other, &AxAction::Insert("x".into()), None, false).is_err());
+    }
+
+    #[test]
+    fn states_are_told_only_when_known() {
+        assert_eq!(state_value(control::BUTTON, Some(1), None), Some("on"));
+        assert_eq!(state_value(control::BUTTON, Some(0), None), Some("off"));
+        assert_eq!(state_value(control::BUTTON, None, None), None, "unknown is not off");
+        assert_eq!(state_value(control::TAB_ITEM, None, Some(true)), Some("selected"));
+        assert_eq!(state_value(control::EDIT, None, Some(true)), None);
     }
 
     #[test]

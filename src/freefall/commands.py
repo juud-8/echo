@@ -224,10 +224,17 @@ _NUM = r"-?\d+(?:\.\d+)?"
 _SMART = str.maketrans({"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'"})
 
 
+# Echo: a Windows path keeps its backslashes ("%USERPROFILE%\\Documents\\notes" must not
+# become a new line + "otes"). Doubled backslashes in it collapse to one.
+_WIN_PATH = re.compile(r"^(?:%[A-Za-z_][A-Za-z0-9_]*%|[A-Za-z]:)\\")
+
+
 def _unquote(text: str) -> str:
     s = text.strip()
     if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'":
         s = s[1:-1]
+        if _WIN_PATH.match(s):
+            return re.sub(r"\\{2,}", r"\\", s)
         out, i = [], 0
         while i < len(s):
             ch = s[i]

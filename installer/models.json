@@ -12,7 +12,9 @@
       "min_vram_gb": 12.0,
       "tier": "high_vram",
       "required": true,
-      "placeholder": false
+      "placeholder": false,
+      "bytes": 8707877536,
+      "sha256": "685cda1a659c6f23549180b27b4d866a6390e20bf887013a27886382a17e539b"
     },
     {
       "id": "echo_vision_1_q4",
@@ -23,7 +25,9 @@
       "max_vram_gb": 12.0,
       "tier": "standard_vram",
       "required": true,
-      "placeholder": false
+      "placeholder": false,
+      "bytes": 5026714400,
+      "sha256": "2fdd4778eeb6e6ab148c660eabd8aa41fb9dd29dd2d61c08babb11949f93b7a3"
     },
     {
       "id": "echo_vision_1_mmproj",
@@ -32,7 +36,9 @@
       "url": "https://huggingface.co/deegoo/echo-vision-1/resolve/main/echo-vision-1-mmproj-F16.gguf",
       "approx_mb": 1044,
       "required": true,
-      "placeholder": false
+      "placeholder": false,
+      "bytes": 1095113184,
+      "sha256": "1453678cc4e4fe18de241952962e234f265cb8dda780773526103ab8ba82f421"
     },
     {
       "id": "parakeet_stt",
@@ -50,7 +56,9 @@
       "url": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
       "approx_mb": 311,
       "license": "Apache-2.0",
-      "required": true
+      "required": true,
+      "bytes": 325532387,
+      "sha256": "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5"
     },
     {
       "id": "kokoro_tts_voices",
@@ -59,7 +67,25 @@
       "url": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
       "approx_mb": 27,
       "license": "Apache-2.0",
-      "required": true
+      "required": true,
+      "bytes": 28214398,
+      "sha256": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
     }
-  ]
+  ],
+  "nvidia_cuda": {
+    "note": "llama.cpp's official CUDA build of the same release as the bundled Vulkan one (b13411); unzipped into local-ai/llama-cuda on NVIDIA GPUs. Echo falls back to Vulkan if it does not start.",
+    "dest_rel": "local-ai/llama-cuda",
+    "zips": [
+      {
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13411/llama-b13411-bin-win-cuda-12.4-x64.zip",
+        "bytes": 390102943,
+        "sha256": "09cb53ccf4bd28cbea9a078491e83f8d2857a80fe76e8c8b929e1498c9cf22d8"
+      },
+      {
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13411/cudart-llama-bin-win-cuda-12.4-x64.zip",
+        "bytes": 391443627,
+        "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+      }
+    ]
+  }
 }

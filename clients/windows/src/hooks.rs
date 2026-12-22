@@ -100,10 +100,64 @@ pub fn mouse(wparam: u32, extra: usize, t: f64) -> Option<UserEvent> {
     })
 }
 
+/// Echo: how far the user really moved the mouse. A hand resting on it or a bumped desk
+/// moves the pointer a few pixels, and that paused Echo in 14 of 28 pauses (2026-12-21).
+/// Only a move this long from where the pointer rested is the user taking over.
+pub const TAKEOVER_PX: i32 = 15;
+const REST_S: f64 = 0.4;
+
+#[derive(Debug)]
+pub struct Travel {
+    from: Option<(i32, i32)>,
+    last: f64,
+}
+
+impl Travel {
+    pub const fn new() -> Self {
+        Travel { from: None, last: 0.0 }
+    }
+
+    /// A pointer move to `at`: does it count? `ours` is Echo's own move, which only sets
+    /// where the user's next one starts.
+    pub fn counts(&mut self, at: (i32, i32), ours: bool, t: f64) -> bool {
+        if ours || t - self.last > REST_S {
+            self.from = Some(at);
+        }
+        self.last = t;
+        let (x, y) = *self.from.get_or_insert(at);
+        let (dx, dy) = (i64::from(at.0 - x), i64::from(at.1 - y));
+        dx * dx + dy * dy >= i64::from(TAKEOVER_PX).pow(2)
+    }
+}
+
+impl Default for Travel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::keys::EXTRA_INFO;
+
+    #[test]
+    fn only_a_real_mouse_move_takes_over() {
+        let mut m = Travel::new();
+        // A resting hand: a few pixels back and forth, for a long time.
+        for i in 0..200 {
+            assert!(!m.counts((500 + i % 4, 300 - i % 3), false, f64::from(i) * 0.01));
+        }
+        // A real move.
+        assert!(!m.counts((506, 300), false, 2.01));
+        assert!(m.counts((520, 306), false, 2.02));
+        // Echo flies the pointer far away: the next bump there is still a bump.
+        assert!(!m.counts((1900, 900), true, 2.03));
+        assert!(!m.counts((1902, 901), false, 2.04));
+        assert!(m.counts((1880, 890), false, 2.05));
+        // After a rest, counting starts again from there.
+        assert!(!m.counts((1870, 890), false, 3.0));
+    }
     use freefall_client_core::safety::{Decision, InputArbiter};
 
     #[test]

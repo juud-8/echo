@@ -17,7 +17,6 @@ operator = "owl:http://127.0.0.1:8081/v1"
   Write-Host "Wrote $cfg"
 }
 $env:ECHO_PLAN_CLOUD = "always"
-$env:ECHO_PLAN_CLOUD_WIDTH = "960"
 $env:ECHO_LIVE_WITH_LOCAL_VOICE = "1"
 $env:FREEFALL_STT = "parakeet:v3"
 $env:FREEFALL_OPERATOR = "owl:http://127.0.0.1:8081/v1"

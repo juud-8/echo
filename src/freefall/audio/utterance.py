@@ -137,6 +137,9 @@ def is_stop(text: str) -> bool:
     s = _TRAIL.sub("", _LEAD.sub("", s)).strip()
     if s in _STOP_WORDS:
         return True
-    # "stop, stop" / "arrête arrête"
+    # "stop, stop" / "arrête arrête" / "para, para, para, para que me haces daño":
+    # nobody starts a request by saying a stop word three times.
     parts = s.split()
-    return len(parts) in (2, 3) and len(set(parts)) == 1 and parts[0] in _STOP_WORDS
+    if not parts or parts[0] not in _STOP_WORDS:
+        return False
+    return (len(parts) == 2 and parts[1] == parts[0]) or (len(parts) >= 3 and parts[0] == parts[1] == parts[2])

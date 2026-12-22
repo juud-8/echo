@@ -373,3 +373,36 @@ def test_an_agent_with_its_checks_off_asks_on_windows(monkeypatch):
     assert v.action == "deny" and asked
     v, _, _ = _shell_text_verdicts("windows", False, True, line)
     assert v.action == "deny"
+
+
+def test_echo_enter_in_an_unnamed_spreadsheet_box_does_not_ask(monkeypatch):
+    """A Google Sheets cell editor is an unnamed box: Return stores the cell
+    (real test 2026-12-21). Elsewhere an unnamed box still asks."""
+    from freefall.config import Config
+    from freefall.decide.fake import FakeDecider
+    from freefall.safety.gate import Verdict
+    from freefall.server.dispatch import WireGate
+    from freefall.server.session import Session
+
+    as_brain_host(monkeypatch, "windows")
+    unnamed = Verdict("confirm", "the focused element is field, where Return may send")
+    named = Verdict("confirm", 'the focused element is field "Add a comment", where Return may send')
+
+    async def go():
+        s = Session(Config(decider="fake"))
+        try:
+            s.mode, s.platform = "drive", "windows"
+            g = WireGate(s, FakeDecider({"risk": 0}))
+            out = []
+            for title, v in (
+                ("Hoja de cálculo sin título - Hojas de cálculo de Google y 15 páginas más - Personal - Microsoft Edge", unnamed),
+                ("Budget - Google Sheets - Microsoft Edge", named),
+                ("WhatsApp - Microsoft Edge", unnamed),
+            ):
+                s.state = dict(getattr(s, "state", None) or {}, front_title=title)
+                out.append(g._relaxed_in_editors(parse_line("press enter"), v).action)
+            return out
+        finally:
+            s.tasks.close()
+
+    assert asyncio.run(go()) == ["allow", "confirm", "confirm"]
