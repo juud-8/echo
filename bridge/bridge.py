@@ -474,6 +474,8 @@ class Hub:
         elif kind == "label":
             lbl = str(ev.get("label", ""))
             detail = ev.get("detail")
+            if lbl == "Paused" and not detail:
+                lbl = "Listening"  # a stop was carried out; a pause that waits for "continue" says so
             if lbl == "Paused":
                 self.paused = True
                 shown_detail = str(detail or "Paused · say continue")
@@ -518,7 +520,7 @@ class Hub:
                 self.paused = False
                 self._cancel_pause_expiry()
                 await self.broadcast({"type": "task.paused", "paused": False})
-            elif lbl == "Listening" and self.live_working and self._live_idle is None:
+            if lbl == "Listening" and self.live_working and self._live_idle is None:
                 # Listening comes for a moment between every batch of clicks: only a
                 # Listening that lasts means the spoken task is over.
                 # Echo's reply ends it at once (transcript below); this is the fallback.

@@ -332,7 +332,13 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tup
         if t in ROLE_WORDS:
             roles = (roles or set()) | ROLE_WORDS[t]
     content = [t for t in toks if t not in STOP and t not in ORDINALS and t not in ROLE_WORDS]
-    scored = [(score_candidate(content, roles, c), c) for c in candidates]
+    named = candidates
+    if toks and not content and roles is None:
+        # "One" in Calculator, "Open", "Last": words that say nothing in a longer
+        # description can be a whole name, and count only as that.
+        content, ordinal, whole = toks, None, " ".join(toks)
+        named = [c for c in candidates if any(" ".join(words(str(c.get(k) or ""))) == whole for k in ("title", "label", "placeholder"))]
+    scored = [(score_candidate(content, roles, c), c) for c in named]
     scored = [(s, c) for s, c in scored if s > 0]
     if not scored:
         return None

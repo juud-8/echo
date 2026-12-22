@@ -45,7 +45,10 @@ class Screen:
         self.sent.append((kind, data))
         if kind == "ink.draw" and data["shape"] == "note" and self.user:
             for did in self.user.pop(0):
-                self.user_watch(did)
+                if "after" in did:  # seconds
+                    asyncio.get_running_loop().call_later(did["after"], self.user_watch, {k: v for k, v in did.items() if k != "after"})
+                else:
+                    self.user_watch(did)
 
     async def label(self, label, detail=None):
         self.sent.append(("label", {"label": label, "detail": detail}))
@@ -65,7 +68,7 @@ def click(title, role="button", **more):
 def teach(screen, cloud, goal="show me how to make a folder", names=(NEW, FOLDER)):
     async def go():
         async def table():
-            return list(names)
+            return list(names)  # as it is now
 
         agent = LiveAgent(screen, SimpleNamespace(max_fps=1.0), resolver=Resolver(table, None, screen.ring.newest), decider=None)
         agent._plan_cloud_provider = lambda: cloud
@@ -113,6 +116,88 @@ def test_it_points_waits_for_the_user_and_goes_on():
     assert {k for k, _ in s.sent} == {"ink.draw", "label", "computer.label.updated"}
     assert [d["shape"] for k, d in s.sent if k == "ink.draw"][-1] == "note_hide"
     assert s.watched == [True, False] and s.user_watch is None
+
+
+def test_a_step_to_type_waits_for_the_typing_after_the_click():
+    """2026-12-22: it looked again 0.6 s after the click into the field, before anybody could type."""
+    typed = {"did": "typed", "role": "field", "title": "Your name", "after": 0.4}
+    s = Screen(user=[[*click("Your name", "field"), typed], click("New")])
+    c = Cloud('show @"New" "Type your name here"', 'show @"New" "Click New"', 'done "Done."')
+    assert teach(s, c)["ok"] and len(c.seen) == 3
+    assert 'clicked the field "Your name", then typed something in the field "Your name"' in c.seen[1][0]
+
+
+@pytest.mark.parametrize("step,types", [
+    ("Type your name here", True), ("Click the Your name field and type your name", True), ("In the box, enter your city", True),
+    ("Escribe tu nombre", True), ("Click Four to enter the second digit of 34", False), ("Click Write", False), ("Press Enter", False),
+])
+def test_only_a_step_that_says_to_type_waits_for_typing(step, types):
+    assert bool(coach._TYPING.search(step)) is types
+
+
+def test_a_step_it_took_back_is_not_shown():
+    """2026-12-22, Claude: the same button again, "Wait, I need to correct myself: ...", then the right one."""
+    wrong, right = 'show @"One" "Click Multiply by"', 'show @"Multiply by" "Click Multiply by"'
+    assert coach.parse(f"{wrong}\n\nWait, I need to correct myself: One is done.\n\n{right}") == ("show", "Multiply by", "Click Multiply by")
+    # Two steps in one answer: the first one first.
+    assert coach.parse(f"{wrong}\n{right}")[1] == "One" and coach.parse(f"{wrong}\n\n{right}")[1] == "One"
+    # Words after the only step change nothing.
+    assert coach.parse(f"{right}\nThat gives the sign.")[1] == "Multiply by"
+
+
+def test_done_with_something_left_to_do_is_one_more_step():
+    """2026-12-22, Claude: done "A new folder was created; type Trip and press Enter to name it."."""
+    s = Screen(user=[click("New"), [{"did": "typed", "role": "field", "title": "Name"}, {"did": "keys", "keys": "enter"}]])
+    c = Cloud('show @"New" "Click New"', 'done "A folder was made; type Trip and press Enter to name it."', 'say "Type Trip, then press Enter"', 'done "The folder is called Trip."')
+    assert teach(s, c)["summary"] == "The folder is called Trip."
+    assert "done means that nothing is left" in c.seen[2][0]
+    # It is asked once: a planner that insists is believed.
+    s = Screen(user=[click("New")])
+    c = Cloud('show @"New" "Click New"', *['done "Made. Press Enter to close it."'] * 2)
+    assert teach(s, c)["ok"] and len(c.seen) == 3
+
+
+@pytest.mark.parametrize("text,left", [
+    ("A new folder was created; type Trip and press Enter to name it.", True), ("Now click Save.", True), ("Press Enter to finish.", True),
+    ("The folder Trip is created here, and its name is set.", False), ("Calculator shows 408, which is 12 times 34.", False),
+    ("Your draft is saved; the button now says Saved.", False), ("You made a folder. Next time, Ctrl+Shift+N does the same.", False),
+])
+def test_what_counts_as_something_left_to_do(text, left):
+    assert bool(coach._LEFT.search(text)) is left
+
+
+def test_what_was_typed_is_not_in_what_is_new():
+    names = [{**NEW, "role": "field", "title": "Your name", "value": ""}]
+    s = Screen(user=[[{"did": "typed", "role": "field", "title": "Your name"}]])
+    c = Cloud('show @"Your name" "Type your name"', 'done "Done."')
+    show = s.emit
+
+    async def emit(kind, **data):
+        await show(kind, **data)
+        if kind == "ink.draw" and data["shape"] == "note":
+            names[0] = {**names[0], "value": "Ana"}
+
+    s.emit = emit
+    teach(s, c, names=names)
+    assert "Ana" not in c.seen[1][0][c.seen[1][0].index("So far"):]
+
+
+def test_it_says_what_is_new_on_the_screen():
+    """2026-12-22: after "Click New" the menu was open, and Claude asked for the same click again, which closed it."""
+    names = [NEW]
+    s = Screen(user=[click("New"), click("Folder", "menuitem")])
+    c = Cloud('show @"New" "Click New"', 'show @"Folder" "Choose Folder"', 'done "Done."')
+    show = s.emit
+
+    async def emit(kind, **data):
+        await show(kind, **data)
+        if kind == "ink.draw" and data["shape"] == "note" and len(names) == 1:
+            names.append(FOLDER)
+
+    s.emit = emit
+    assert teach(s, c, names=names)["ok"]
+    assert "New on the screen since that step: menuitem 'Folder'" in c.seen[1][0]
+    assert "New on the screen" not in c.seen[0][0] and "New on the screen" not in c.seen[2][0]
 
 
 def test_the_step_shows_in_the_app_too():

@@ -144,7 +144,8 @@ class Worker(OffScreen):
                 # Done without a line that gave anything is a guess: it goes the usual way.
                 return ("done", said or "Done.") if self.worked else ("screen", "")
             if end in ("fail", "ask"):
-                needs = end == "fail" and re.match(r"\W*screen\b", said, re.I)
+                # In a word or in a sentence ("Reading the page needs the screen, so ...": Claude, 2026-12-22).
+                needs = end == "fail" and re.search(r"\b(?:screen|pantalla)\b", said, re.I)
                 if needs and not self.changed:
                     return "screen", ""
                 if needs:

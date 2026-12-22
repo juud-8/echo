@@ -1,0 +1,65 @@
+{
+ "when": "2026-12-22 15:47",
+ "planner": "claude-haiku-5-5",
+ "rows": [
+  {
+   "task": "show_me_how",
+   "ok": true,
+   "problem": "",
+   "seconds": 17.2,
+   "planner_calls": 3,
+   "other_calls": 0,
+   "cost_usd": 0.000479,
+   "asked": [],
+   "said": [
+    "Your draft is saved; the button now reads Saved with your name Ana."
+   ],
+   "steps": [
+    "Click the Your name field and type your name [Your name] -> [('point', 'Your name', 'Echo test:', 'type'), ('write', 'Ana', 'Echo test:')]",
+    "Click Save draft to save your name in the draft [Save draft] -> [('point', 'Save draft', 'Echo test:', 'click')]"
+   ]
+  },
+  {
+   "task": "coach_calculator",
+   "ok": true,
+   "problem": "",
+   "seconds": 58.6,
+   "planner_calls": 10,
+   "other_calls": 0,
+   "cost_usd": 0.002257,
+   "asked": [],
+   "said": [
+    "12 times 34 is 408, shown in the display."
+   ],
+   "steps": [
+    "Click One [One] -> [('point', 'One', 'Calculator', 'click')]",
+    "Click Multiply by, the button with the multiply sign [One] -> [('point', 'One', 'Calculator', 'click')]",
+    "Click Clear to start again from zero [Clear] -> [('point', 'Clear', 'Calculator', 'click')]",
+    "Click One, the first digit of 12 [One] -> [('point', 'One', 'Calculator', 'click')]",
+    "Click Two, the second digit of 12 [Two] -> [('point', 'Two', 'Calculator', 'click')]",
+    "Click Multiply by, the button with the multiply sign [Multiply by] -> [('point', 'Multiply by', 'Calculator', 'click')]",
+    "Click Three, the first digit of 34 [Three] -> [('point', 'Three', 'Calculator', 'click')]",
+    "Click Four, the second digit of 34 [Four] -> [('point', 'Four', 'Calculator', 'click')]",
+    "Click Equals to get the answer [Equals] -> [('point', 'Equals', 'Calculator', 'click')]"
+   ]
+  },
+  {
+   "task": "coach_new_folder",
+   "ok": true,
+   "problem": "",
+   "seconds": 21.9,
+   "planner_calls": 4,
+   "other_calls": 0,
+   "cost_usd": 0.000884,
+   "asked": [],
+   "said": [
+    "Folder Trip is created in Echo desktop test, so the task is finished."
+   ],
+   "steps": [
+    "Click New at the top left of the toolbar [New] -> [('point', 'New', 'Echo desktop test - File Explorer', 'click')]",
+    "Click Folder in the New menu [Folder] -> [('point', 'Folder', 'Echo desktop test - File Explorer', 'click')]",
+    "Type Trip to name the folder, then press Enter [] -> [('write', 'Trip', 'Echo desktop test - File Explorer'), ('write', '{ENTER}', 'Echo desktop test - File Explorer')]"
+   ]
+  }
+ ]
+}

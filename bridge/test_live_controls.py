@@ -101,6 +101,28 @@ class Controls(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_a_carried_out_stop_is_not_a_pause(self):
+        """2026-12-22: the brain answers a stop with "Paused" and no detail. That counted as a pause,
+        so for ten minutes the bar said "say continue" and no saved job got the screen."""
+        import bridge
+
+        async def run(**start):
+            hub = Mock(clients=set(), live_phone=None, task_id=None, busy=False, last_say="", _live_idle=None, **start)
+            hub.broadcast, hub.publish_status, hub.log_end, hub.end_live_task = AsyncMock(), AsyncMock(), AsyncMock(), AsyncMock()
+            await bridge.Hub.on_ff_event(hub, {"ev": "label", "label": "Paused"})
+            idle = hub._live_idle
+            if idle is not None:
+                idle.cancel()
+            return hub.paused, [c.args[0] for c in hub.broadcast.await_args_list], idle is not None
+
+        # After the request was over: nothing is paused and nobody is told so.
+        self.assertEqual(asyncio.run(run(paused=False, live_working=False)), (False, [], False))
+        # It ends a pause.
+        self.assertEqual(asyncio.run(run(paused=True, live_working=False)), (False, [{"type": "task.paused", "paused": False}], False))
+        # In a request: it ends unless Echo goes on working, as with "Listening".
+        self.assertEqual(asyncio.run(run(paused=False, live_working=True)), (False, [], True))
+        self.assertEqual(asyncio.run(run(paused=True, live_working=True))[::2], (False, True))
+
     def test_duplicate_task_start_and_short_done_summary(self):
         import bridge
 

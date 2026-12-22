@@ -184,3 +184,17 @@ def test_a_failed_local_grounder_is_retried_after_the_cooldown(monkeypatch):
     now[0] += resolve.LOCAL_RETRY_S + 1
     assert not g._down
     assert asyncio.run(g.locate("Save", frame)) == (1, 2) and g.calls == 2  # tried the local server again
+
+
+def test_a_name_made_only_of_small_words_is_found_when_it_is_the_whole_name():
+    """2026-12-22: Calculator's "One" was never found, nor a button "Open" or "Last"."""
+    from freefall.live.resolve import mac_roles, match_ax
+
+    names = ["Zero", "One", "Two", "OneDrive", "Open", "Open navigation", "Last", "Last week", "Page setup", "×"]
+    cands = mac_roles([{"role": "button", "title": n, "x": 10, "y": 40 * i, "w": 30, "h": 30} for i, n in enumerate(names)])
+    for name in ("One", "Open", "Last", "open"):
+        found = match_ax(name, cands)
+        assert found and found[0]["title"].lower() == name.lower(), name
+    # Such a word alone never stands for a longer name, and nothing never stands for something.
+    for name in ("Page", "the screen", "list", "First", "", "÷"):
+        assert match_ax(name, cands) is None, name

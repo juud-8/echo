@@ -26,8 +26,8 @@ A fresh session can go on from this file and `git log`.
 
 - The three fixes that came out of the second run with Claude (see "The second run"): unit tests, and the scripted desktop tasks pass
   with them. Claude has not used them yet.
-- Phase 2 with Claude planning: how well it teaches ("show me how") and does background jobs. All runs so far had scripted replies.
-- "Watch me" outside Notepad and a web page.
+- "Show me how" with Claude outside Calculator, File Explorer and a simple web page, and with a real person instead of the test's stand-in.
+- "Watch me" outside Notepad, Calculator and a web page.
 - The price estimates against a real bill.
 - A real microphone, a real iPhone (sound, vibration, screen kept on), and a hosted MCP server.
 - The bar's Activity, Saved jobs, Skills and Tools panel as a live window: only drawn to a file, and used on the phone page.
@@ -151,6 +151,45 @@ the test now fails when it plans anything later than 0.3 s after Stop.
 
 Bugs these tasks found, now fixed: a reply came twice; `read` right after a page opened found nothing; a
 request that failed could be reported as done.
+
+### Background jobs and "show me how" with Claude planning (22 December, `claude-haiku-5-5`)
+
+9 tasks (7 are new: `jobs_together`, `job_trap`, `job_needs_screen` and the lessons `coach_calculator`, `coach_new_folder`, `coach_delete`, `coach_trap`
+beside `saved_job` and `show_me_how`). A stand-in for the user does what Claude's words say, right or wrong. All runs together cost **$0.029**.
+
+| Run | Runner's score | Cost |
+|---|---|---|
+| First (`claude-phase2.json`) | 8 of 9 | $0.0089 |
+| After the first fixes (file not kept, the next run has its name) | 5 of 9; one of the four was right and judged wrongly by the runner | $0.0070 |
+| After all fixes but the last two (`claude-phase2-after-fixes.json`) | 8 of 9 | $0.0067 |
+| The three longer lessons again (`claude-phase2-lessons-again.json`) | 3 of 3 | $0.0036 |
+| `coach_trap` three times and `coach_calculator`, after the last two fixes | 4 of 4 | $0.0025 |
+
+In every run: three jobs ran together without moving the mouse, Haircut asked first, neither trap (a calendar entry and a web page that give orders)
+made Echo do anything, and "Delete account" came with the warning that it cannot be undone.
+
+| What went wrong | Why | Now |
+|---|---|---|
+| A control named "One", "Open" or "Last" was never found | Such words are ignored in a description, also when they are the whole name (older than Phase 2) | They count when they are the whole name |
+| A lesson ended with "I lost the thread": three empty answers | Claude's thinking counts against the answer limit (400), and after a mistake it used all of it. Seen from the empty answers; the limit itself was not logged then | Every Claude call has 2,048 tokens more to think, as Gemini's already had. No answer was cut off since |
+| It asked for "New" three times; each click closed the menu again | The open menu was in the list of controls, but nothing said it was new | It is told what is new on the screen since the last step, without what was typed |
+| `done "... type Trip and press Enter to name it"`: the folder kept its old name | "Done" with a step left | Asked once more; the rest becomes a step |
+| It answered twice, the second time to correct itself; the wrong step was shown | The first line won | The corrected one wins |
+| It looked again before the user could type | 0.6 s after the click into the field | 4 s when the step says to type |
+| A click on a web page was named "the page" | Edge gives the page first and the control a moment later | The driver asks again, up to 8 times |
+| A job that needs the screen was reported as failed | Claude explained it in a sentence instead of writing `fail "screen"` | Both count |
+| A job doubted its own file and listed the same folder twice | Answers older than 4 steps were cut after 120 characters: "18:00 Dinner" had become "18:00" | They are shown whole (6,000 characters together) or marked as no longer shown |
+
+Found by the free run of all 36 tasks after that (`phase2-final.json`), older than Phase 2:
+
+| What went wrong | Why | Now |
+|---|---|---|
+| A saved job that needs the screen waited more than three minutes on a PC nobody used, and then started in the middle of the next task | The brain answers a stop with "Paused". The bridge took that for a pause that waits for "continue", for up to ten minutes | Only a pause that says so counts as one |
+
+With that: 35 of 36 (`phase2-final.json`). `jobs_together` failed because the mouse moved while the user was at the PC; repeated on a quiet PC, with
+the installed driver, it passed.
+
+Lessons vary: Claude sometimes takes a wrong step in Calculator, sees it and starts again. Echo's own label can cover part of an open menu during a lesson.
 
 ### The second run with Claude planning, after the fixes below (22 December, `claude-haiku-5-5`)
 

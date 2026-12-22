@@ -9,6 +9,9 @@ from ._http import sse_json
 from .base import Frame, Message, ModelRefused, ProviderError, StreamTiming, ToolSpec
 
 API_VERSION = "2023-06-01"
+# Claude's thinking counts against max_tokens, which here means the answer alone: a model that
+# may think gets this much room on top (as in gemini.py; unused room costs nothing).
+THINKING_HEADROOM = 2048
 
 
 def build_payload(
@@ -39,6 +42,8 @@ def build_payload(
         # each turn reads them faster and at a tenth of the price.
         payload["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
     payload.update(thinking_options(model, mode_override=thinking))
+    if payload.get("thinking", {}).get("type") != "disabled":
+        payload["max_tokens"] += THINKING_HEADROOM
     return payload
 
 

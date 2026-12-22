@@ -38,6 +38,8 @@ const CLIMB: usize = 5;
 const LOOK_EVERY: Duration = Duration::from_millis(25);
 /// What is under a resting pointer is read again after this: the page may have changed.
 const LOOK_AGAIN: Duration = Duration::from_millis(400);
+/// How often to ask again, LOOK_EVERY apart, when all it said was "the page".
+const ROUGH_TIMES: u32 = 8;
 /// Two clicks this close together (pixels) can be a double click.
 const SAME_PLACE: i32 = 4;
 
@@ -98,6 +100,7 @@ fn name_events(events: &Receiver<Did>, tx: &Sender<UserDid>) {
     let near = |a: (i32, i32), b: (i32, i32)| (a.0 - b.0).abs() <= SAME_PLACE && (a.1 - b.1).abs() <= SAME_PLACE;
     let mut before: Option<((i32, i32), Instant, Option<UserDid>)> = None; // under the pointer, since the last thing done
     let mut was: Option<(i32, i32)> = None;
+    let mut rough = 0; // how often the answer was only "the page"
     loop {
         let did = match events.recv_timeout(LOOK_EVERY) {
             Ok(did) => did,
@@ -109,8 +112,15 @@ fn name_events(events: &Receiver<Did>, tx: &Sender<UserDid>) {
                     let now = (p.x, p.y);
                     let rests = was.is_some_and(|w| near(now, w));
                     was = Some(now);
-                    let known = before.as_ref().is_some_and(|(at, t, _)| near(*at, now) && t.elapsed() < LOOK_AGAIN);
+                    let known = before.as_ref().is_some_and(|(at, t, d)| {
+                        // A browser answers the first question about a place with the whole page, and with
+                        // the control only after that (Edge, 2026-12-22): ask such a place a few times.
+                        let page = d.as_ref().is_some_and(|d| d.role.as_deref() == Some("document"));
+                        near(*at, now) && t.elapsed() < LOOK_AGAIN && !(page && rough < ROUGH_TIMES)
+                    });
                     if rests && !known {
+                        let same = before.as_ref().is_some_and(|(at, ..)| near(*at, now));
+                        rough = if same { rough + 1 } else { 0 };
                         before = Some((now, Instant::now(), under(now)));
                     }
                 }

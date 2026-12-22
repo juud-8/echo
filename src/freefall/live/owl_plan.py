@@ -29,6 +29,7 @@ CLOUD_JPEG_QUALITY = int(os.environ.get("ECHO_PLAN_CLOUD_QUALITY", "78"))
 MAX_LINES = 20
 MAX_TOKENS = 260
 NAMES = 45
+OLD_ANSWERS = 6000  # characters of what files, tools and pages said more than 4 steps ago
 
 SYSTEM = """You control a Windows 11 PC for the user by writing command lines. Each reply: up to 20 lines, nothing else.
 
@@ -339,15 +340,24 @@ class Planner:
         self.history.append(f"{prefix}{which}: {reason[:280]}")
 
     def _so_far(self) -> str:
-        """The last 4 steps in full and one short line for each older one, so a long task
+        """The last 4 steps and the newest answers in full, one short line for each older step, so a long task
         does not redo what it did ten steps ago (2026-12-21: 19% of long-run steps were repeats)."""
         if not self.history:
             return "nothing yet"
         n = len(self.history)
-        old = []
-        for i, h in enumerate(self.history[max(0, n - 34):-4], max(0, n - 34) + 1):
+        old, room = [], OLD_ANSWERS
+        for i, h in reversed(list(enumerate(self.history[max(0, n - 34):-4], max(0, n - 34) + 1))):
             m = re.match(r"ran \d+ command\(s\) \[(.*)\], result: (.*)", h, re.S)
-            old.append(f"{i}. {m.group(1)[:90]} -> {m.group(2)[:50]}" if m else f"{i}. {h[:120]}")
+            if m:
+                h = f"{m.group(1)[:90]} -> {m.group(2)[:50]}"
+            elif len(h) > 300:
+                # An answer is here whole or not at all: cut in the middle it reads like all
+                # there was (2026-12-22: "18:00 Dinner" had become "18:00").
+                room -= len(h)
+                if room < 0:
+                    head = re.split(r": UNTRUSTED| -> ", h, maxsplit=1)[0].removesuffix(" answered")
+                    h = f"{head[:160]} (its answer is no longer shown)"
+            old.insert(0, f"{i}. {h}")
         return "\n".join(old + [f"{i}. {h}" for i, h in enumerate(self.history[-4:], max(0, n - 4) + 1)])
 
     def _stuck(self) -> list[str]:
@@ -555,7 +565,7 @@ async def next_cloud(
     return lines, end, said, out
 
 
-def names_from(cands: list[dict] | None) -> list[str]:
+def names_from(cands: list[dict] | None, most: int | None = None) -> list[str]:
     """What Windows says is on screen: a field with its text, a switch with its state (so the
     planner sees whether typing or a click worked), and how many share one name."""
     from .resolve import describe
@@ -574,6 +584,6 @@ def names_from(cands: list[dict] | None) -> list[str]:
             d += f" ({v})"
         if d in out:
             out[d] += 1
-        elif len(out) < NAMES:
+        elif len(out) < (most or NAMES):
             out[d] = 1
     return [d if n == 1 else f"{d} x{n}" for d, n in out.items()]

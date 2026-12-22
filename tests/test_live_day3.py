@@ -137,6 +137,16 @@ def test_anthropic_thinking_override_and_adaptive_max_tokens():
     assert payload["max_tokens"] == 400
 
 
+def test_claude_has_room_to_think_before_a_short_answer():
+    """2026-12-22: "Show me how" allowed 400 tokens. After a mistake Claude used all of them to think,
+    three times, and the lesson ended with three empty answers."""
+    from freefall.providers.anthropic import THINKING_HEADROOM
+
+    for model, thinking in (("claude-haiku-5-5", "low"), ("claude-haiku-5-5", None), ("claude-opus-5-6", None)):
+        payload = build_payload(model, [Message("user", "hi")], (), 20, thinking=thinking)
+        assert payload["max_tokens"] == 20 + THINKING_HEADROOM, (model, thinking)
+
+
 def test_next_cloud_streams_lines_and_keeps_3000_tokens_for_adaptive():
     async def run():
         seen: list[str] = []
