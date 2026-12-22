@@ -1,6 +1,6 @@
 """First run, without a setup wizard: Echo downloads its models by itself.
 
-- models: Echo Vision 1 + its vision encoder + the Kokoro voice, listed in installer/models.json,
+- models: the Parakeet speech model, the Kokoro voice, and Echo Vision 1 + its vision encoder, listed in installer/models.json,
   downloaded with resume in the background on first start. The welcome tour (tour.rs) offers Best (Q8)
   or Light (Q4), with the one that fits the GPU already chosen; the shared files come first, so there
   is time to pick.
@@ -64,11 +64,11 @@ def _models_needed(setup, install_dir: Path, quality: str | None = None) -> list
             have_vision = ("Q8" in lm.MODEL.name) == (quality == "best")
     except Exception:
         have_vision = False
-    for m in setup.select_models_for_hardware(manifest, quality=quality):
+    for m in setup.with_speech_files(setup.select_models_for_hardware(manifest, quality=quality)):
         # Integrated GPUs already omit Echo Vision 1 in select_models_for_hardware.
         if have_vision and str(m.get("id", "")).startswith("echo_vision_1"):
             continue
-        if not m.get("url") or m.get("installer_hook") or m.get("placeholder"):
+        if not m.get("url") or m.get("placeholder"):
             continue
         dest = APP_ROOT / m["dest_rel"]
         if not dest.is_file() or dest.stat().st_size < int(m.get("bytes") or 0):
@@ -119,6 +119,12 @@ class FirstRun:
     def vision_missing(self) -> bool:
         """Echo can't work yet: its vision model is still on the way."""
         return self.state["phase"] != "ready" and any(str(m.get("id", "")).startswith("echo_vision_1") for m in self.models)
+
+    def speech_pct(self) -> int | None:
+        """How far the download is while the speech model is part of it, else None."""
+        if self.state["phase"] != "downloading" or not any(m.get("id") == "parakeet_stt" for m in self.models):
+            return None
+        return self.message()["pct"] or 0
 
     # ---- downloads -------------------------------------------------------
     def start_downloads(self) -> None:

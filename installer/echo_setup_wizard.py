@@ -162,6 +162,20 @@ def select_models_for_hardware(manifest: dict, vram_gb: float | None = None, qua
     return chosen
 
 
+def with_speech_files(models: list[dict]) -> list[dict]:
+    """The list with the speech model as its single files, each an ordinary download. They go where
+    Freefall looks for them (audio/local_speech.py), outside the Echo folder."""
+    root = Path(os.environ.get("FREEFALL_MODELS_DIR") or Path.home() / ".freefall" / "models").expanduser()
+    out = []
+    for m in models:
+        if m.get("speech_folder"):
+            out += [{**f, "id": m["id"], "name": m["name"], "dest_rel": str(root / m["speech_folder"] / f["name"])}
+                    for f in m["files"]]
+        else:
+            out.append(m)
+    return out
+
+
 def check_free_disk_gb(target_dir: Path) -> float:
     target_dir.mkdir(parents=True, exist_ok=True)
     usage = shutil.disk_usage(target_dir)
@@ -384,13 +398,10 @@ def run_gui(install_root: Path) -> int:
 
         def worker():
             try:
-                models = select_models_for_hardware(manifest, vram_now, quality_var.get())
+                models = with_speech_files(select_models_for_hardware(manifest, vram_now, quality_var.get()))
                 for idx, m in enumerate(models, 1):
                     if m.get("placeholder") or "YOUR_HF_USERNAME" in str(m.get("url", "")):
                         root.after(0, status_var.set, f"Skipping placeholder optional model: {m['name']}")
-                        continue
-                    if m.get("installer_hook") == "parakeet_prefetch":
-                        root.after(0, status_var.set, f"[{idx}/{len(models)}] Parakeet STT will warm automatically on first voice turn.")
                         continue
                     dest = install_root / m["dest_rel"]
 
@@ -400,7 +411,8 @@ def run_gui(install_root: Path) -> int:
                         mb_t = total / (1024 * 1024)
                         root.after(0, lambda: (pbar.configure(value=pct), status_var.set(f"[{_i}/{_n}] {_name}: {mb_d:.1f} / {mb_t:.1f} MB ({pct:.0f}%)")))
 
-                    download_resumable(m["url"], dest, on_progress=prog, cancel_event=cancel_ev)
+                    download_resumable(m["url"], dest, on_progress=prog, cancel_event=cancel_ev,
+                                       size=m.get("bytes"), sha256=m.get("sha256"))
                 if detect_nvidia():
                     def cprog(done: int, total: int):
                         pct = (done / total * 100.0) if total > 0 else 0.0

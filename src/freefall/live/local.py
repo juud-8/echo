@@ -154,6 +154,32 @@ class Vad:
         return None
 
 
+class SpeechUnavailable(RuntimeError):
+    """The speech server is up but this half of it cannot work; the text says why and what to do."""
+
+
+def _speech_answer(r):
+    if r.status_code == 503:
+        raise SpeechUnavailable(str(r.json().get("error") or "Speech is not available.")[:300])
+    r.raise_for_status()
+    return r
+
+
+def _speech_error(what: str, exc: Exception) -> str:
+    return f"{what}: {exc if isinstance(exc, SpeechUnavailable) else type(exc).__name__}"
+
+
+def _spoken_parts(text: str) -> list[str]:
+    """Whole sentences, so a long reply starts playing after its first one. Short ones stay together."""
+    parts: list[str] = []
+    for s in re.split(r"(?<=[.!?…])\s+(?=[^a-z\s])", text.strip()):
+        if parts and len(parts[-1]) < 40:
+            parts[-1] += " " + s
+        elif s:
+            parts.append(s)
+    return parts
+
+
 async def http_stt(pcm: bytes, rate: int, url: str = "") -> str:
     """Transcribe on this PC (local-ai/stt_server.py, Parakeet v3 on the CPU)."""
     import os
@@ -162,21 +188,19 @@ async def http_stt(pcm: bytes, rate: int, url: str = "") -> str:
 
     url = url or os.environ.get("ECHO_STT_URL", "http://127.0.0.1:8793")
     async with httpx.AsyncClient(timeout=20, trust_env=False) as c:
-        r = await c.post(f"{url}/transcribe", params={"rate": rate}, content=pcm)
-        r.raise_for_status()
+        r = _speech_answer(await c.post(f"{url}/transcribe", params={"rate": rate}, content=pcm))
         return r.json().get("text", "")
 
 
 async def http_tts(text: str, url: str = "") -> bytes:
-    """Speak on this PC (local-ai/stt_server.py /speak, Piper)."""
+    """Speak on this PC (local-ai/stt_server.py /speak, Kokoro on the CPU)."""
     import os
 
     import httpx
 
     url = url or os.environ.get("ECHO_STT_URL", "http://127.0.0.1:8793")
     async with httpx.AsyncClient(timeout=20, trust_env=False) as c:
-        r = await c.post(f"{url}/speak", content=text.encode("utf-8")[:4000])
-        r.raise_for_status()
+        r = _speech_answer(await c.post(f"{url}/speak", content=text.encode("utf-8")[:4000]))
         return r.content
 
 
@@ -484,7 +508,7 @@ class LocalLiveBackend:
             if gen != self._clauses.generation or self._closed:
                 return
             await self._cancel_speculative()
-            await self._q.put(LiveEvent("error", text=f"local speech: {type(exc).__name__}"))
+            await self._q.put(LiveEvent("error", text=_speech_error("local speech", exc)))
             return
         if self._closed or (gen is not None and gen != self._clauses.generation):
             return
@@ -814,11 +838,12 @@ class LocalLiveBackend:
         await self._q.put(LiveEvent("transcript_out", text=text))
         if self.tts is not None and not getattr(self, "_muted", False):
             try:
-                pcm = await self.tts(text)
-                for i in range(0, len(pcm), 9600):  # 200 ms chunks at 24 kHz
-                    await self._q.put(LiveEvent("audio_out", audio=pcm[i : i + 9600]))
+                for part in _spoken_parts(text):
+                    pcm = await self.tts(part)
+                    for i in range(0, len(pcm), 9600):  # 200 ms chunks at 24 kHz
+                        await self._q.put(LiveEvent("audio_out", audio=pcm[i : i + 9600]))
             except Exception as exc:
-                await self._q.put(LiveEvent("error", text=f"local voice: {type(exc).__name__}"))
+                await self._q.put(LiveEvent("error", text=_speech_error("local voice", exc)))
         await self._q.put(LiveEvent("turn_complete"))
 
     async def send_tool_result(self, call_id: str, name: str, result: dict) -> None:

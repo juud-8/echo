@@ -148,6 +148,16 @@ def _no_real_speech_models(tmp_path_factory: pytest.TempPathFactory, monkeypatch
 
 
 @pytest.fixture(autouse=True)
+def _no_real_echo_checks(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
+    """`freefall doctor` starts with what Echo needs (keys, ports, graphics chip) on this
+    computer: tests of the rest of it do not see that part."""
+    if "echo_doctor" not in request.node.nodeid:
+        from freefall import echo_doctor
+
+        monkeypatch.setattr(echo_doctor, "check", lambda provider: [])
+
+
+@pytest.fixture(autouse=True)
 def _acting_lock_per_test(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
     """A live brain takes the acting lock (safety/acting.py): each test gets
     its own, never the one in the real home folder."""

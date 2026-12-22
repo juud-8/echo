@@ -15,15 +15,15 @@ Echo is released under the **MIT License** (see [`LICENSE`](LICENSE)). Licence t
 | **llama.cpp** | [`ggml-org/llama.cpp`](https://github.com/ggml-org/llama.cpp) | **MIT** | Local GGUF multimodal inference runtime (`llama-server`, Vulkan & CPU backends). Ships LLVM OpenMP runtime (`Apache-2.0 with LLVM Exception`). |
 | **sonora** | [`dignifiedquire/sonora`](https://github.com/dignifiedquire/sonora) (a Rust port of WebRTC audio processing) | **BSD-3-Clause** | Echo cancellation: takes the sound the PC plays out of the microphone. |
 | **onnx-asr / Parakeet v3** | NVIDIA (`nvidia/parakeet-tdt-0.6b-v3`) & [`istupakov/onnx-asr`](https://github.com/istupakov/onnx-asr) | **CC-BY-4.0** (model) / **MIT** (wrapper) | On-device CPU speech-to-text. |
-| **Kokoro-82M & kokoro-onnx** | Hexgrad (`hexgrad/Kokoro-82M`) & [`thewh1teagle/kokoro-onnx`](https://github.com/thewh1teagle/kokoro-onnx) | **Apache-2.0** (weights) / **MIT** (ONNX runtime wrapper) | Natural local English neural TTS on CPU (`onnxruntime`). |
-| **Misaki (`misaki[en]`)** | Hexgrad (`hexgrad/misaki`) | **Apache-2.0** | English dictionary G2P (`fallback=None`), avoiding GPL `espeak-ng` for English speech synthesis. |
+| **Kokoro-82M & kokoro-onnx** | Hexgrad (`hexgrad/Kokoro-82M`) & [`thewh1teagle/kokoro-onnx`](https://github.com/thewh1teagle/kokoro-onnx) | **Apache-2.0** (weights) / **MIT** (ONNX export) | Natural local English neural TTS on CPU (`onnxruntime`). Echo runs the exported model itself (`src/freefall/audio/kokoro.py`); the `kokoro-onnx` Python package is not used, because it needs GPL `phonemizer`/`espeak-ng`. |
+| **Misaki** | Hexgrad (`hexgrad/misaki`) | **Apache-2.0** | English pronunciation word lists. Installed without its `[en]` extra, which pulls in GPL `espeak-ng` packages. |
 | **ONNX Runtime** | Microsoft (`microsoft/onnxruntime`) | **MIT** | Local CPU inference engine for STT & TTS. |
 | **Inno Setup** | Jordan Russell / Martijn Laan | **Inno Setup License** | Windows per-user installer builder (`EchoSetup.exe`). |
 
 ### Optional External Fallback Notice (GPL-3.0 Boundary)
 
 - **Zero GPL-licensed code is vendored in this repository or in `EchoSetup.exe`.**
-- English speech synthesis uses **Kokoro-82M (`Apache-2.0`) + `misaki[en]` dictionary G2P (`fallback=None`)**, which requires **no** `espeak-ng` dependency.
+- English speech synthesis uses **Kokoro-82M (`Apache-2.0`) + the word lists of `misaki` (`Apache-2.0`)**, which requires **no** `espeak-ng` dependency.
 - If a user optionally installs **Piper** (`piper-tts` / `piper-phonemize`, which uses `espeak-ng` under **GPL-3.0**) or enables an `espeak-ng` G2P fallback for additional languages (such as Spanish), those components are installed and run strictly as separate, unmodified external packages under their own licenses (GPL-3.0 for `espeak-ng`, MIT for Piper).
 
 ---

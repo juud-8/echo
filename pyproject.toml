@@ -94,6 +94,11 @@ local-stt = [
   "coloredlogs==15.0.1; python_version >= '3.12' and python_version < '3.14'",
   "humanfriendly==10.1; python_version >= '3.12' and python_version < '3.14'",
   "packaging==26.4; python_version >= '3.12' and python_version < '3.14'",
+  # Spoken replies (audio/kokoro.py) read misaki's word lists (Apache-2.0) and
+  # run none of its code. Never misaki[en]: that brings in GPL espeak-ng.
+  "misaki==0.9.4; python_version >= '3.12' and python_version < '3.13'",
+  "addict==2.4.0; python_version >= '3.12' and python_version < '3.13'",
+  "regex==2026.12.19; python_version >= '3.12' and python_version < '3.13'",
 ]
 # coverage: the CI gate's coverage floor (make ci-python); no dependencies of its own.
 dev = ["pytest==9.2.0", "iniconfig==2.3.1", "packaging==26.4", "pluggy==1.7.0", "pygments==2.21.0",

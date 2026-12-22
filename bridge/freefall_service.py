@@ -81,7 +81,7 @@ OnEvent = Callable[[Event], Awaitable[None]]
 
 def user_env() -> dict[str, str]:
     """This process's environment plus keys from Windows DPAPI (%APPDATA%\\Echo\\keys.dpapi)
-    and HKCU\\Environment (saved by set-keys.ps1)."""
+    and HKCU\\Environment (set by hand)."""
     env = dict(os.environ)
     try:
         import ctypes, ctypes.wintypes as wt

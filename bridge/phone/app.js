@@ -131,6 +131,7 @@ function onMessage(m) {
       if (!live) say(m.text);
       break;
     case "action.point": pulse(m); break;
+    case "note": say(m.text, "note"); break;
     case "key.needed": say("Echo needs an API key. Add it from the Echo menu on the PC.", "bad"); break;
     case "error": say(m.message === "busy" ? "Echo is still working on the last request." : m.message, "bad"); break;
   }

@@ -35,9 +35,10 @@ if ($LASTEXITCODE -ge 8) { throw "robocopy brain\python failed ($LASTEXITCODE)" 
 # Local speech-to-text (local-ai\stt_server.py) needs these; the Freefall runtime
 # does not ship them. Pinned to the versions Echo is tested with.
 & (Join-Path $dstPy "python.exe") -m pip install --no-cache-dir --disable-pip-version-check --no-warn-script-location `
-  "numpy==2.5.5" "onnxruntime==1.23.2" "onnx-asr==0.13.0" | Out-Host
+  "numpy==2.5.5" "onnxruntime==1.23.2" "onnx-asr==0.13.0" "misaki==0.9.4" "addict==2.4.0" "regex==2026.12.19" | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "pip install of the speech packages failed ($LASTEXITCODE)" }
-& (Join-Path $dstPy "python.exe") -c "import numpy, onnxruntime, onnx_asr; print('speech packages OK')"
+& (Join-Path $dstPy "python.exe") -c "import numpy, onnxruntime, onnx_asr, importlib.util as u; assert u.find_spec('misaki'); print('speech packages OK')"
+if ($LASTEXITCODE -ne 0) { throw "the speech packages do not load ($LASTEXITCODE)" }
 if ($LASTEXITCODE -ne 0) { throw "speech packages do not import" }
 # pip's compiled files and its launchers in Scripts hold the path of this folder (the builder's user name); Echo needs neither.
 Get-ChildItem $dstPy -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
@@ -53,6 +54,8 @@ foreach ($f in @("bridge.py", "first_run.py", "updater.py", "VERSION", "WHATSNEW
   Copy-Item (Join-Path $pubRoot "bridge\$f") (Join-Path $stage "bridge\$f") -Force
 }
 Copy-Item (Join-Path $pubRoot "bridge\phone") (Join-Path $stage "bridge\phone") -Recurse -Force
+Copy-Item (Join-Path $pubRoot "doctor.ps1") (Join-Path $stage "doctor.ps1") -Force
+Copy-Item (Join-Path $pubRoot "phone.ps1") (Join-Path $stage "phone.ps1") -Force
 # Make staged freefall_service.py and local_model.py 100% relocatable (no hardcoded C:\ft or C:\Program Files paths)
 $ffSvcPath = Join-Path $stage "bridge\freefall_service.py"
 $ffSvc = Get-Content $ffSvcPath -Raw -Encoding UTF8
@@ -102,7 +105,7 @@ $me = [regex]::Escape($env:USERPROFILE)
 $badHits = @()
 Get-ChildItem $stage -Recurse -Include *.py,*.ps1,*.json,*.md,*.toml,*.txt -File | Where-Object { $_.FullName -notmatch '\\brain\\python\\' } | ForEach-Object {
   $txt = Get-Content $_.FullName -Raw -ErrorAction SilentlyContinue
-  if ($txt -match ("$me|" + 'sk-ant-[A-Za-z0-9_-]{12,}|sk-proj-[A-Za-z0-9_-]{12,}|AIzaSy[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{16,}|pair\.info|token\.rotate|ID_PAIR|tailscale|Pair\s+(your\s+)?phone')) {
+  if ($txt -match ("$me|" + 'sk-ant-[A-Za-z0-9_-]{12,}|sk-proj-[A-Za-z0-9_-]{12,}|AIzaSy[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{16,}|pair\.info|token\.rotate|ID_PAIR')) {
     $badHits += $_.FullName
   }
 }

@@ -764,8 +764,25 @@ def _port_open(host: str, port: int) -> bool:
 
 
 def cmd_doctor(args) -> int:
+    from . import echo_doctor
+
     cfg = _config_from_args(args)
     print(f"freefall {__version__} doctor\n")
+    echo = echo_doctor.check(cfg.provider)
+    if echo:
+        print("Echo:")
+        for line in echo:
+            print_report(line.status, first=f"  {'ok ' if line.fix is None else 'FIX'} {line.name:<15} ", rest=" " * 22)
+        fixes = [line.fix for line in echo if line.fix]
+        print("\n" + (f"To fix ({len(fixes)}):" if fixes else "Echo has everything it needs."))
+        for i, fix in enumerate(fixes, 1):
+            print_report(fix, first=f"  {i}. ", rest="     ")
+        if args.echo:
+            return 1 if fixes else 0
+        print("\nFreefall, the engine underneath:\n")
+    elif args.echo:
+        print("This is not an Echo folder. Run doctor.ps1 in the folder Echo is in.")
+        return 2
     print_report(f"Permissions of {_host_app()}, the app that runs this terminal (only for freefall run here):")
     perms = _perm_checks()
     for name, status, why in perms:
@@ -1500,6 +1517,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     d = sub.add_parser("doctor", help="check permissions, keys and providers")
     common(d)
+    d.add_argument("--echo", action="store_true", help="only what Echo needs (doctor.ps1); exit code 1 if something needs a fix")
     d.add_argument("--ping", action="store_true", help="send a tiny request to each provider with a key")
     d.add_argument("--ping-spec", action="append", help="provider spec to ping (repeatable)")
     d.add_argument("--stt", help="check this speech-to-text spec instead of the configured one (e.g. whisper-local)")

@@ -72,7 +72,9 @@ MODELS = {
     "parakeet:v3": LocalModel(
         "parakeet-tdt-0.6b-v3-int8",
         "istupakov/parakeet-tdt-0.6b-v3-onnx",
-        "36f28a2de19134f6ff12d6fe9da639041b92ae7f",
+        # The first pin's revision is gone from Hugging Face (its history was rewritten
+        # in December 2026); this one has the same files, byte for byte.
+        "676e7dfc730a954fba4463b3c03611ab513fa273",
         {
             "config.json": ("config.json", 131, "7bca5613d27a6afbd685bc7fed04a216e75370c5e62db1d14dbd97bbdc8b29cd"),
             "vocab.txt": ("vocab.txt", 93939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
@@ -314,6 +316,15 @@ def install(
                     ) as resp:
                         resp.raise_for_status()
                         ok = save(resp.iter_bytes(CHUNK))
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code in (401, 403, 404, 410):  # trying again will not help
+                    raise LocalSpeechError(
+                        f"The speech model {spec} is no longer at its download address. Pick another one "
+                        "(parakeet:v3 is the usual one), or update Echo."
+                    ) from exc
+                raise LocalSpeechError(
+                    f"Download failed (HTTP {exc.response.status_code}). Try again in a few minutes."
+                ) from exc
             except httpx.HTTPError as exc:
                 raise LocalSpeechError(
                     f"Download failed ({type(exc).__name__}). Check your connection and try again."

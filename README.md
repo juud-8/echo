@@ -68,7 +68,7 @@ Thinking is kept at its lowest: off on routine steps, `low` only to recover from
   - Minimal floating top orb with smooth mic-reactive breathing and zero screen-clutter text underneath.
   - Gradient companion cursor with a single contextual bubble or playful *Thinking* pill, automatic system-cursor hiding while driving, and multi-monitor taskbar/edge clamping.
   - Agent-controlled **on-screen floating note cards** (`note.show` / `note.update` / `note.hide`) for checklists, reminders, and visual callouts.
-- **Natural On-Device Voice**: Local CPU speech recognition (**Parakeet v3**) with Adaptive End-of-Turn detection + local 24 kHz neural voice (**Kokoro-82M ONNX** with GPL-free `misaki[en]` dictionary G2P).
+- **Natural On-Device Voice**: Local CPU speech recognition (**Parakeet v3**) with Adaptive End-of-Turn detection + local 24 kHz neural voice (**Kokoro-82M ONNX**; pronunciation from `misaki`'s word lists, no GPL code).
 - **Self-Control Commands**: Say *"hide yourself"*, *"show yourself"* (or *"unhide"*, *"come back"*), *"stop listening"*, *"be quiet"*, *"unmute"*, or *"clear notes"* (English or Spanish) to control Echo directly without touching your active app.
 - **Safety Gates Always On**: Sending messages/emails, submitting forms, deleting files, and interacting with password/credential fields are gated behind explicit on-screen confirmation pills and UIA password masking.
 
@@ -111,7 +111,7 @@ Top row: Freefall's own speed benchmark (Freefall's numbers are the ones it publ
 | **Live Voice Suite (9 tasks, Adaptive EOT)** | **8 / 9 (88.9%)**, `1,172 ms` median `end_to_first` | `0` false early cuts; `100%` UIA clicks (`61 ms` avg); `2.68×` faster than the estimated human time on passing tasks |
 | **Echo Vision 1 `Q8_0` (72 Win11 targets)** | **83.3% (60/72)** Zoom / **77.8% (56/72)** Single | `8.11 GB` GGUF, `~10.6 GB` VRAM on RX 7800 XT Vulkan; `345 ms` med single-pass, `1,142 ms` med zoom |
 | **Echo Vision 1 `Q4_K_M` (72 Win11 targets)** | **80.6% (58/72)** Zoom / **70.8% (51/72)** Single | `4.68 GB` GGUF, `~7.1 GB` VRAM; `220 ms` med single-pass, `825 ms` med zoom |
-| **Local Voice TTS (Kokoro-82M ONNX CPU)** | `~400–580 ms` synthesis, 24 kHz | `af_heart` voice, `misaki[en]` dictionary G2P (`fallback=None`), zero GPL dependencies |
+| **Local Voice TTS (Kokoro-82M ONNX CPU)** | `~400–580 ms` synthesis, 24 kHz | `af_heart` voice, `misaki` word lists, zero GPL dependencies |
 
 See [`MODEL-CARD.md`](MODEL-CARD.md) for full **Echo Vision 1** quantization benchmarks, training mix, and dataset license notes.
 

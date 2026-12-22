@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import json
 import logging
 import os
 import shutil
@@ -218,6 +219,26 @@ class LocalModel:
         self.stt = subprocess.Popen([str(STT_PY), "-I", str(STT_SCRIPT)], stdout=logf, stderr=subprocess.STDOUT,
                                     creationflags=NOWIN, cwd=str(ROOT))
         log.info("Local speech starting (pid %s)", self.stt.pid)
+        self._tie(self.stt)
+
+    def speech_health(self) -> dict | None:
+        """What the speech server says about itself (stt_server.py), or None while it does not answer."""
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:8793/health", timeout=2) as r:
+                got = json.loads(r.read(65536))
+            return got if isinstance(got, dict) else None
+        except Exception:
+            return None
+
+    def _tie(self, proc: subprocess.Popen) -> None:
+        """Windows ends it with the bridge, however the bridge ends."""
+        try:
+            if self.job is None:
+                from freefall_service import BrainJob
+                self.job = BrainJob()
+            self.job.assign(proc.pid)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("A helper program is not tied to the bridge: %s", exc)
 
     def start(self, speech: bool = True) -> None:
         with self.lock:
@@ -241,13 +262,7 @@ class LocalModel:
                                      cwd=str(server.parent), creationflags=NOWIN)
         self.started = time.monotonic()
         log.info("Local model starting on %s (pid %s)", "CUDA" if cuda else "Vulkan", self.proc.pid)
-        try:
-            if self.job is None:
-                from freefall_service import BrainJob
-                self.job = BrainJob()
-            self.job.assign(self.proc.pid)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("Local model is not tied to the bridge: %s", exc)
+        self._tie(self.proc)
         if cuda:
             threading.Thread(target=self._cuda_or_vulkan, args=(self.proc,), daemon=True).start()
         if LORA is not None and LORA.exists():

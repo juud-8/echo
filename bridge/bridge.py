@@ -258,7 +258,9 @@ def friendly_live_error(error):
     if "quota" in low or "resource_exhausted" in low or "429" in low:
         return "Gemini Live hit its usage limit. Try again later or check Google AI Studio."
     if "api key" in low or "api_key" in low or "permission" in low or "401" in low or "403" in low:
-        return "Gemini Live refused the API key. Check GEMINI_API_KEY with set-keys.ps1."
+        gemini = "gemini" in low or os.environ.get("ECHO_LIVE_PROVIDER", "").startswith("gemini")
+        who = "Gemini Live" if gemini else PLANNER_KEYS.get(current_model(), ("", "The AI service"))[1]
+        return f"{who} refused the API key. Paste a new one: right-click the Echo cloud, then API keys."
     return e[:200]
 
 class Client:
@@ -486,6 +488,8 @@ class Hub:
                 await self.typed_done(ok=False)
             await self.broadcast({"type": "live.state", "on": bool(ev.get("on")), "error": friendly_live_error(ev.get("error"))})
             await self.publish_status()
+            if ev.get("on") and os.environ.get("ECHO_LIVE_PROVIDER", "local").split(":", 1)[0] in ("", "local"):
+                self._voice_check = asyncio.create_task(self.check_voice())
         elif kind == "voice.level":
             await self.broadcast_local({"type": "voice.level", "level": float(ev.get("level", 0.0))})
         elif kind == "voice":
@@ -536,6 +540,27 @@ class Hub:
             await self.publish_status()
         elif kind == "error":
             await self.broadcast({"type": "error", "message": str(ev.get("message", ""))[:300]})
+
+    async def check_voice(self, tries: int = 30) -> None:
+        """Live just came on: when Echo cannot hear or speak, say what is wrong and how to fix it."""
+        fr = getattr(self, "first_run", None)
+        pct = fr.speech_pct() if fr is not None else None
+        if pct is not None:
+            await self.broadcast({"type": "note", "text": f"I can't hear you yet: my speech model is still downloading ({pct}%). "
+                                                          "Until then, type to me."})
+            return
+        health = None
+        for _ in range(tries):
+            health = await asyncio.to_thread(self.local_model.speech_health)
+            if health and "loading" not in (health.get("stt"), health.get("tts")):
+                break
+            await asyncio.sleep(1)
+        problems = health.get("problems", []) if health else [
+            "Speech isn't running, so I can't hear you. To see why, run doctor.ps1 in the Echo folder."]
+        for text in problems[:2]:
+            log.warning("voice: %s", text)
+        if problems:
+            await self.broadcast({"type": "note", "text": str(problems[0])[:240]})
 
     async def start_local_task(self, text: str) -> None:
         """A task typed on the PC (tray menu); the phone sees it too."""
