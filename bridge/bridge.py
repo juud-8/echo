@@ -294,6 +294,11 @@ class Client:
 
 
 class Hub:
+    # For a phone that connects later: Echo's open question, and what an undo can take back.
+    asking: dict | None = None
+    asking_until = 0.0
+    undo_left, ended = 0, -1e9
+
     def __init__(self, token: str):
         self.token = token
         self.clients: set[Client] = set()
@@ -333,10 +338,43 @@ class Hub:
         return {"type": "status", "engine": ENGINE, "busy": self.busy,
                 "live": bool(self.ff and self.ff.live and not self.ff.quiet), "voice": bool(self.ff and self.ff.voice),
                 "recording": bool(self.ff and self.ff.recording),
-                "task_id": self.task_id if self.busy else None}
+                "task_id": self.task_id if self.busy else None, "undo": self.can_undo()}
+
+    def can_undo(self) -> int:
+        """Edits of the last request that an undo can still take back."""
+        return 0 if self.busy or self.live_working or time.monotonic() - self.ended > 600 else self.undo_left
+
+    async def undo_closed(self, c: Client, steps: int) -> None:
+        """An undo while Live is off (a typed request closes it after a moment): open it for this."""
+        why = ""
+        if self.busy or self.live_working:
+            why = "I'm still working. Stop me first, then undo."
+        elif not self.can_undo():
+            why = "There is nothing I can undo."
+        elif saved_jobs.idle_s() < time.monotonic() - self.ended - 2:
+            why = "Somebody has used the PC since then, so I didn't press undo there."
+        if why:
+            await c.send({"type": "note", "text": why})
+            return
+        self.log_begin("Undo", "pc" if c.local else "phone")
+        if not await self.start_typed(f"undo-{uuid.uuid4().hex[:8]}", "undo", {"op": "live.undo", "steps": steps}):
+            await self.log_end(False, "Echo is not ready yet.")
+            await c.send({"type": "error", "message": "Echo is not ready yet. Try again in a moment."})
+
+    # --- questions ------------------------------------------------------------
+    def keep_question(self, msg: dict, seconds: float) -> None:
+        self.asking, self.asking_until = msg, time.monotonic() + seconds
+
+    def open_question(self) -> dict | None:
+        left = self.asking_until - time.monotonic()
+        if self.asking is None or left <= 0:
+            return None
+        return {**self.asking, "countdown_s": round(left)} if "countdown_s" in self.asking else self.asking
 
     # --- the activity list --------------------------------------------------
     def log_begin(self, text: str, by: str) -> None:
+        if self.asking is not None and self.asking["type"] == "ask":
+            self.asking = None  # this is the answer, or something new
         now = self.activity.open
         if now is not None:
             if by == "voice" and (self.live_working or self.busy):
@@ -488,9 +526,16 @@ class Hub:
             self.last_say = str(ev.get("text", ""))[:300]
             await self.broadcast({"type": "say", "id": tid, "text": self.last_say})
         elif kind == "confirm":
-            await self.broadcast({"type": "confirm.request", "id": tid, "confirm_id": ev.get("confirm_id"),
-                                  "summary": ev.get("summary", "Continue?")})
+            msg = {"type": "confirm.request", "id": tid, "confirm_id": ev.get("confirm_id"),
+                   "summary": ev.get("summary", "Continue?")}
+            wait = ev.get("countdown_s")
+            if isinstance(wait, (int, float)) and wait > 0:
+                msg["countdown_s"] = round(wait)
+            self.keep_question(msg, msg.get("countdown_s", 3600))
+            await self.broadcast(msg)
         elif kind == "confirm.resolved":
+            if self.asking is not None and self.asking.get("confirm_id") == ev.get("confirm_id"):
+                self.asking = None
             await self.broadcast({"type": "confirm.resolved", "id": tid, "confirm_id": ev.get("confirm_id"),
                                   "approved": bool(ev.get("approved")), "by": ev.get("by", "pc")})
         elif kind == "voice_out":
@@ -534,13 +579,17 @@ class Hub:
                 elif text.strip():
                     self.log_begin(text, "voice")
             if role == "agent" and text.strip():
+                had, self.undo_left, self.ended = self.undo_left, int(ev.get("undo") or 0), time.monotonic()
                 await self.end_live_task(ok=ev.get("ok") is not False, summary=text[:300])
                 self._quiet_hold(180.0 if text.rstrip().endswith("?") else 20.0)  # time to answer it
+                if self.undo_left or had:
+                    await self.publish_status()
             if role == "agent" and text.rstrip().endswith(("?", "\uff1f")):
                 ask_msg: dict = {"type": "ask", "id": tid, "text": text[:300]}
                 choices = ev.get("choices")
                 if isinstance(choices, list) and choices:
                     ask_msg["choices"] = [str(x)[:80] for x in choices[:6]]
+                self.keep_question(ask_msg, 180)
                 await self.broadcast(ask_msg)
         elif kind == "ask":
             text = str(ev.get("text", ""))[:300]
@@ -549,9 +598,10 @@ class Hub:
                 choices = ev.get("choices")
                 if isinstance(choices, list) and choices:
                     ask_msg["choices"] = [str(x)[:80] for x in choices[:6]]
+                self.keep_question(ask_msg, 180)
                 await self.broadcast(ask_msg)
         elif kind == "stopped":
-            self.last_say = ""
+            self.last_say, self.asking = "", None
             await self.log_end(False)
             if tid:
                 await self.broadcast({"type": "task.done", "id": tid, "ok": False, "summary": "Stopped on the PC"})
@@ -565,6 +615,7 @@ class Hub:
         elif kind == "error":
             await self.broadcast({"type": "error", "message": str(ev.get("message", ""))[:300]})
             if "brain stopped" in str(ev.get("message", "")):
+                self.asking = None
                 await self.log_end(False, "Echo's brain stopped, so this did not finish.")
 
     async def check_voice(self, tries: int = 30) -> None:
@@ -607,7 +658,7 @@ class Hub:
         await self.broadcast({"type": "task.update", "id": tid, "state": "running", "label": "Starting"})
         await self.publish_status()
 
-    async def start_typed(self, tid: str, text: str) -> bool:
+    async def start_typed(self, tid: str, text: str, op: dict | None = None) -> bool:
         """A typed request while Live is off: the same brain as Live, with the microphone closed.
         It goes off again by itself a little after the task. False: it could not start."""
         ff = self.ff
@@ -621,7 +672,7 @@ class Hub:
                     if ff.live or not ff.quiet:
                         break
                     await asyncio.sleep(0.05)
-                if ff.live and ff.quiet and await ff.send({"op": "live_text", "text": text}):
+                if ff.live and ff.quiet and await ff.send(op or {"op": "live_text", "text": text}):
                     log.info("Typed request %s started (%d chars)", tid, len(text))
                     self._typed_tid = tid
                     self._quiet_hold()
@@ -966,6 +1017,8 @@ class Hub:
                                   "engine": ENGINE, "features": FEATURES})
                     if self.ff is not None:
                         await c.send(self.status())
+                        if (question := self.open_question()) is not None:
+                            await c.send(question)
                     if c.local and not getattr(self, "_announced", False):
                         self._announced = True
                         asyncio.create_task(self.announce_update(c))
@@ -1001,7 +1054,7 @@ class Hub:
                 elif kind == "screen.unsubscribe":
                     self.stop_stream(c)
                 elif kind in ("live.cancel_turn", "live.undo"):
-                    if self.ff is None or not self.ff.live:
+                    if self.ff is None or not self.ff.live and kind == "live.cancel_turn":
                         await c.send({"type": "error", "message": "Live is off"})
                         continue
                     req = {"op": kind}
@@ -1011,6 +1064,10 @@ class Hub:
                             await c.send({"type": "error", "message": "steps must be an integer from 1 to 5"})
                             continue
                         req["steps"] = steps
+                        if not self.ff.live:
+                            await self.undo_closed(c, steps)
+                            continue
+                        self.log_begin("Undo", "pc" if c.local else "phone")
                     if not await self.ff.send(req):
                         await c.send({"type": "error", "message": "Freefall is not ready yet"})
                 elif kind in ("live.start", "live.stop") and self.ff is not None:

@@ -19,7 +19,7 @@
   <span id="dot" class="dot"></span>
   <div class="who"><strong id="pc">Echo</strong><span id="state" role="status">Connecting…</span></div>
   <button id="screenBtn" class="quiet" aria-pressed="true">Hide screen</button>
-  <button id="moreBtn" class="quiet" aria-haspopup="dialog">Activity</button>
+  <button id="moreBtn" class="quiet" aria-haspopup="dialog">More</button>
 </header>
 
 <section id="screen" aria-label="PC screen">
@@ -30,12 +30,16 @@
 
 <main id="log" aria-live="polite"></main>
 
-<section id="confirm" class="card" role="alertdialog" aria-labelledby="confirmText" hidden>
+<section id="confirm" class="card" role="alertdialog" aria-labelledby="confirmHead" aria-describedby="confirmText" tabindex="-1" hidden>
+  <h2 id="confirmHead">Echo needs your answer</h2>
   <p id="confirmText"></p>
+  <p id="confirmLeft" hidden></p>
   <div class="row"><button id="deny">Don't allow</button><button id="allow" class="primary">Allow</button></div>
 </section>
 
 <div id="choices" hidden></div>
+
+<div id="after" hidden><button id="undo">Undo the last edit</button></div>
 
 <div id="working" hidden>
   <span id="label"></span>

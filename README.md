@@ -30,6 +30,8 @@ Echo runs on the PC; your iPhone is the remote. You see the PC's screen, type or
 2. Start Echo, then run `.\phone.ps1` in the Echo folder and scan the QR code with the iPhone camera.
 3. In Safari, tap **Share**, then **Add to Home Screen**.
 
+When Echo needs an answer, the page says so with an amber card, a short sound and the time left, also if the phone was away for a moment. **Undo the last edit** appears after Echo changed something inside an app. **More** opens the activity list and your saved jobs. Keep the page open: Echo can't notify a closed one.
+
 The PC must be on, unlocked and running Echo. The page is reachable only from your own Tailscale network, and only with the pairing key in the code. Anyone who has both can control the PC, so don't share the code. `.\phone.ps1 --off` stops sharing. For a new key, delete `bridge\token.txt` and restart Echo.
 
 ### Activity and cost
@@ -146,7 +148,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-`.\desktop-tasks.ps1` runs 22 real tasks on your desktop and checks the files, windows and web forms they leave behind (free, about two minutes; close Echo and leave the mouse alone). Add `-Live` to let Claude plan them, which costs a few cents.
+`.\desktop-tasks.ps1` runs 23 real tasks on your desktop and checks the files, windows and web forms they leave behind (free, about two minutes; close Echo and leave the mouse alone). Add `-Live` to let Claude plan them, which costs a few cents.
 
 ### 2. Rust Windows Client & Companion Bar
 ```powershell

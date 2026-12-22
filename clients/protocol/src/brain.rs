@@ -632,6 +632,9 @@ pub struct LiveTranscript {
     /// False when this reply says that the request did not work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ok: Option<bool>,
+    /// How many edits of this request an undo can take back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

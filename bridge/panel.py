@@ -58,7 +58,7 @@ def activity_tab(log: activity.Activity, now: float | None = None) -> dict:
             about.append(BY[r["by"]])
         rows.append({"text": r["text"], "sub": r.get("result", ""), "about": " · ".join(about),
                      "tone": {True: "ok", False: "bad"}.get(r.get("ok"), "")})
-        if r.get("ok") and r.get("by") != "schedule" and not jobs.parse(r["text"]):
+        if r.get("ok") and r.get("by") != "schedule" and r["text"] != "Undo" and not jobs.parse(r["text"]):
             rows[-1]["buttons"] = [{"label": "Save", "send": {"type": "job.save", "t": r["t"]}}]
     head = f"Today: about {money(usd)}" + (f" of {money(top)}" if top else "")
     if unknown:

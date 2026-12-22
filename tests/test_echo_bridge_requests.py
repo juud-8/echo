@@ -247,3 +247,80 @@ def test_an_answer_during_a_request_is_not_a_new_request(hub):
     hub.live_working = False
     hears(hub, {"ev": "transcript", "role": "agent", "text": "Done."})
     assert [(r["text"], r["ok"]) for r in hub.activity.rows()] == [("Sort my downloads", True)]
+
+
+# ---------------------------------------------------------------- the phone remote: questions and undo (2026-12-22)
+
+def test_a_phone_that_comes_back_still_sees_the_question(hub, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(bridge.time, "monotonic", lambda: now[0])
+    hears(hub, {"ev": "confirm", "confirm_id": "c1", "summary": "Send the mail?", "countdown_s": 30.0})
+    now[0] += 12
+    assert hub.open_question() == {"type": "confirm.request", "id": None, "confirm_id": "c1", "summary": "Send the mail?", "countdown_s": 18}
+    hears(hub, {"ev": "confirm.resolved", "confirm_id": "c0", "approved": True})
+    assert hub.open_question()  # another one was answered
+    hears(hub, {"ev": "confirm.resolved", "confirm_id": "c1", "approved": False})
+    assert hub.open_question() is None
+    hears(hub, {"ev": "confirm", "confirm_id": "c2", "summary": "Send the mail?", "countdown_s": 30.0})
+    now[0] += 31
+    assert hub.open_question() is None
+    hears(hub, {"ev": "transcript", "role": "agent", "text": "Which file?", "choices": ["a.txt", "b.txt"]})
+    assert hub.open_question()["choices"] == ["a.txt", "b.txt"]
+    ask(hub, Caller(), ("x", "a.txt"))
+    assert hub.open_question() is None
+
+
+def test_stop_closes_the_question(hub, monkeypatch):
+    hears(hub, {"ev": "confirm", "confirm_id": "c1", "summary": "Send the mail?"})
+    assert hub.open_question()
+    hears(hub, {"ev": "stopped"})
+    assert hub.open_question() is None
+
+
+def edited(hub, n=1):
+    ask(hub, Caller(), ("a", "Write bread"))
+    hears(hub, {"ev": "transcript", "role": "agent", "text": "Done.", "undo": n})
+
+
+def undo(hub, monkeypatch, idle=1e9):
+    """The button, with Live off: what the phone heard and what the brain was told."""
+    phone, told = Caller(), []
+    hub.ff.live = False
+
+    async def start_typed(tid, text, op=None):
+        told.append(op)
+        return True
+
+    hub.start_typed = start_typed
+    monkeypatch.setattr(bridge.saved_jobs, "idle_s", lambda: idle)
+    asyncio.run(hub.undo_closed(phone, 1))
+    return [m["text"] for m in phone.sent if m["type"] == "note"], told
+
+
+def test_undo_works_after_the_request_is_over(hub, monkeypatch):
+    edited(hub, 2)
+    assert hub.status()["undo"] == 2
+    assert undo(hub, monkeypatch) == ([], [{"op": "live.undo", "steps": 1}])
+    hears(hub, {"ev": "transcript", "role": "agent", "text": "I pressed undo in Notepad.", "undo": 1})
+    assert hub.status()["undo"] == 1
+    assert [(r["text"], r["result"]) for r in hub.activity.rows()][0] == ("Undo", "I pressed undo in Notepad.")
+
+
+def test_undo_does_not_touch_what_somebody_typed_since(hub, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(bridge.time, "monotonic", lambda: now[0])
+    edited(hub)
+    now[0] += 60
+    said, told = undo(hub, monkeypatch, idle=5)
+    assert "used the PC" in said[0] and not told
+    assert undo(hub, monkeypatch, idle=61) == ([], [{"op": "live.undo", "steps": 1}])
+
+
+def test_undo_says_when_there_is_nothing(hub, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(bridge.time, "monotonic", lambda: now[0])
+    assert "nothing" in undo(hub, monkeypatch)[0][0]
+    hub.ff.live = True
+    edited(hub)
+    now[0] += 601
+    assert hub.status()["undo"] == 0 and "nothing" in undo(hub, monkeypatch)[0][0]

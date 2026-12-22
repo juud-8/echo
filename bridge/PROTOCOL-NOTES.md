@@ -104,3 +104,12 @@ Header clients are unchanged. `GET /pair-check` with the Bearer header answers 2
 - `{"type":"panel.changed","tab"}` goes to everybody when a tab changed; ask again if it is open.
 - Messages the buttons send: `limit.set {usd}`, `activity.clear`, `job.run`, `job.skip`, `job.on {on}`, `job.remove` (each with `id`), `job.save {t}`.
 - A typed or spoken schedule ("every weekday at 8, ...") is answered with `task.done` and a text that starts with "Saved."; nothing runs then.
+
+## Questions and undo for a phone that comes and goes (2026-12-22)
+
+- `confirm.request` has `countdown_s` (seconds left) when the PC's dialog has a limit. After `hello`, a client gets the question that is still
+  open (`confirm.request` with the time left, or `ask`) once more. Same `confirm_id`: the same question.
+- `status.undo` is how many edits of the last request can still be taken back (0 for none, or after 10 minutes).
+- `live.undo` works with Live off too: Echo opens a short session for it. The answer comes as `live.transcript` / `task.done`
+  ("I pressed undo in Notepad."), or as a `note` that says why not, for example because somebody used the PC since then.
+  This replaces "requires `status.live`" and "no acknowledgement" above.

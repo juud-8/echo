@@ -16,9 +16,11 @@ A fresh session can go on from this file and `git log`.
 
 | 5.2 | Saved jobs on a schedule: spoken or typed, wait while the PC is in use, missed runs reported | "Do saved jobs at their time" | Python suite, panel drawn, phone page looked at, a real job saved and run at its minute on the desktop (`saved_job`) |
 
+| 5.3 | Phone remote: undo, saved jobs, activity, a clear alert when Echo needs an answer | "A phone remote that asks, answers and undoes" | Python suite, page used at 375 px with a stand-in brain; not on a real iPhone |
+
 ## Next
 
-5. Phone remote, connected tools (MCP client)
+5. Connected tools (MCP client)
 6. Final report
 
 ## Activity and cost (milestone 5.1)
@@ -36,6 +38,15 @@ spoken schedules, the bridge for typed ones. Only the user's own words make a jo
 limit apply unchanged. It starts when nobody has touched the PC for 60 seconds, the PC is unlocked and nothing is
 on the full screen; after 15 minutes the run is missed and reported. Before Echo's pointer lands on the bar or the
 panel, both let it through (`ECHO_PANEL_CLASS` in `win/input.rs`).
+
+## Phone remote (milestone 5.3)
+
+Two faults were in the way. The local loop dropped the note that says what an undo did, so a typed or spoken "undo" ended
+without a word, and a spoken one could press Ctrl+Z twice. And a phone that reconnected while Echo waited for an answer never
+saw the question. Now `LocalLiveBackend.undone` answers, the last edits outlive the short session of a typed request for ten
+minutes (`Session.last_edits`), and the bridge keeps the open question. Undo only presses Ctrl+Z in the app Echo edited, while it
+is in front, and not when somebody used the PC since. Allow ignores taps in the first 0.7 s. A closed page gets no alert:
+that needs a push service outside this PC.
 
 ## Test results on this PC (i5-7500, HD 630)
 

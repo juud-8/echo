@@ -423,13 +423,14 @@ class LocalLiveBackend:
         ):
             return
         from . import secrets
+        from .agent import undo_steps
 
         # A partial must not change the process's stored credentials.
         cleaned = (text or "").strip()
         if secrets.contains_assignment(cleaned):
             return
         clause = self._clauses.feed(cleaned, paused=paused)
-        if not clause:
+        if not clause or undo_steps(clause):  # an undo waits for the whole sentence
             return
         await self._start_speculative(clause, gen)
 
@@ -681,7 +682,25 @@ class LocalLiveBackend:
         await self._q.put(LiveEvent("activity", active=False))
         if self.host is not None:
             self.host.hold(False)
+        from .agent import undo_steps
+
+        if self.host is not None and undo_steps(text):
+            return  # the transcript above started it (LiveAgent.start_undo): not a second time from here
         await self._start(text)
+
+    async def undone(self, sent: int, app: str, reason: str) -> None:
+        """Say what an undo did. Ctrl+Z was pressed; what it takes back is up to the app."""
+        name = app.removesuffix(".exe").removesuffix(".EXE")
+        name = name[:1].upper() + name[1:]
+        if sent:
+            text = f"I pressed undo in {name}" + (f" {sent} times" if sent > 1 else "") + ("." if not reason else ", then had to stop.")
+        elif reason.startswith("busy"):
+            text = "I'm still working. Say stop first, then undo."
+        elif reason:
+            text = f"I didn't undo anything. {name or 'The app I changed'} isn't in front any more, or the safety check stopped it."
+        else:
+            text = "There is nothing I can undo. I can take back typing and edits inside an app, not files I moved or pages I opened."
+        await self._say(text, ok=sent > 0)
 
     async def _act_on(self, move: dict, heard: str) -> None:
         """Echo: carry out what the user meant (voice.py)."""

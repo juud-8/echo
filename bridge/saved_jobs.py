@@ -29,24 +29,30 @@ OFF = "the PC was off or asleep, or Echo wasn't running"
 log = logging.getLogger("bridge")
 
 
-def in_use() -> str:
-    """Why Echo should not take the mouse now, or ""."""
+def idle_s() -> float:
+    """Seconds since the last mouse or keyboard input, Echo's own included."""
     import ctypes
     from ctypes import wintypes
-
-    user, state = ctypes.windll.user32, ctypes.c_int(0)
 
     class Last(ctypes.Structure):
         _fields_ = [("size", wintypes.UINT), ("tick", wintypes.DWORD)]
 
+    last = Last(ctypes.sizeof(Last), 0)
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(last)):
+        return float("inf")
+    return ((ctypes.windll.kernel32.GetTickCount() - last.tick) & 0xFFFFFFFF) / 1000
+
+
+def in_use() -> str:
+    """Why Echo should not take the mouse now, or ""."""
+    import ctypes
+
+    state = ctypes.c_int(0)
     ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
     if state.value == 1:  # the lock screen or a screen saver
         return "the PC was locked"
-    last = Last(ctypes.sizeof(Last), 0)
-    if user.GetLastInputInfo(ctypes.byref(last)):
-        idle = ((ctypes.windll.kernel32.GetTickCount() - last.tick) & 0xFFFFFFFF) / 1000
-        if idle < AWAY:
-            return "you were using the PC"
+    if idle_s() < AWAY:
+        return "you were using the PC"
     if state.value in (2, 3, 4):  # a film, a game or a presentation
         return "something was on the full screen"
     return ""

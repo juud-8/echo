@@ -5,6 +5,7 @@ let ws = null, opened = false, retry = 0, timer = 0, alive = 0;
 let showScreen = true, confirmId = null, frameUrl = null, live = false, busy = false, paused = false;
 let audio = null; // {ctx, stream, node, playing:Set, at}
 let micWanted = false;
+let undo = 0, asks = false, asked = "", asksTimer = 0, confirmTimer = 0; // edits to take back; Echo waits for an answer
 
 // The key arrives after "#" so it is never sent in a web request. It stays in
 // the address in Safari so "Add to Home Screen" carries it into the installed app.
@@ -34,14 +35,45 @@ function say(text, cls) {
   $("log").scrollTop = $("log").scrollHeight;
 }
 function render() {
-  const on = opened;
-  $("dot").className = "dot" + (on ? (busy || live ? " busy" : " ok") : "");
-  $("state").textContent = !on ? "Can't reach your PC. Retrying…" : paused ? "Paused" : busy ? "Working" : live ? "Live" : "Ready";
+  const on = opened, waits = on && (confirmId || asks);
+  $("dot").className = "dot" + (on ? (waits ? " asks" : busy || live ? " busy" : " ok") : "");
+  document.title = waits ? "Echo needs your answer" : "Echo";
+  $("after").hidden = !on || !undo || busy || paused || !!confirmId;
+  keepAwake(on && (busy || waits));
+  $("state").textContent = !on ? "Can't reach your PC. Retrying…" : waits ? "Needs your answer" : paused ? "Paused" : busy ? "Working" : live ? "Live" : "Ready";
   $("working").hidden = !on || !(busy || paused || live);
   $("resume").hidden = !paused;
   $("send").disabled = $("mic").disabled = !on;
   $("mic").setAttribute("aria-pressed", String(!!audio));
   $("mic").setAttribute("aria-label", audio ? "Stop talking to Echo" : "Talk to Echo");
+}
+// The phone must not lock while Echo works or waits for an answer.
+let awake = null;
+async function keepAwake(on) {
+  if (!navigator.wakeLock || on === !!awake) return;
+  if (!on) { const w = awake; awake = null; w.release && w.release().catch(() => {}); return; }
+  if (document.hidden) return;
+  awake = {}; // asked for
+  try {
+    const w = await navigator.wakeLock.request("screen");
+    if (!awake) { w.release().catch(() => {}); return; } // over in the meantime
+    awake = w; w.onrelease = () => { if (awake === w) awake = null; };
+  } catch { awake = null; }
+}
+// Two short tones and a buzz. Browsers allow sound only after a tap on the page.
+let chime = null;
+addEventListener("click", () => {
+  if (!chime && window.AudioContext) { chime = new AudioContext(); chime.resume().catch(() => {}); }
+}, { once: true });
+function alertMe() {
+  if (navigator.vibrate) navigator.vibrate([120, 80, 120]);
+  if (!chime || chime.state !== "running") return;
+  [660, 880].forEach((hz, i) => {
+    const at = chime.currentTime + i * 0.16, o = chime.createOscillator(), g = chime.createGain();
+    o.frequency.value = hz; g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(0.18, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.15);
+    o.connect(g).connect(chime.destination); o.start(at); o.stop(at + 0.16);
+  });
 }
 function subscribe() {
   if (showScreen && !document.hidden) {
@@ -67,7 +99,7 @@ function connect() {
   s.onmessage = (e) => { alive = Date.now(); typeof e.data === "string" ? onMessage(JSON.parse(e.data)) : onBinary(e.data); };
   s.onclose = async () => {
     const was = opened;
-    opened = busy = paused = live = false; closeConfirm(); $("choices").hidden = true; stopMic(false); render();
+    opened = busy = paused = live = asks = false; undo = 0; closeConfirm(); $("choices").hidden = true; stopMic(false); render();
     // A browser can't see why a socket was refused: ask whether the key is the reason.
     if (!was) {
       try {
@@ -91,17 +123,37 @@ document.addEventListener("visibilitychange", () => {
   else subscribe();
 });
 
-function closeConfirm() { confirmId = null; $("confirm").hidden = true; }
+function closeConfirm() { confirmId = null; clearInterval(confirmTimer); $("confirm").hidden = true; }
+function answered() {
+  asks = false; asked = ""; clearTimeout(asksTimer); $("choices").hidden = true;
+  document.querySelectorAll("#log .asks").forEach((p) => { p.className = ""; });
+}
+function openConfirm(m) {
+  const again = m.confirm_id === confirmId; // the same one, after the connection came back
+  closeConfirm();
+  confirmId = m.confirm_id; $("confirmText").textContent = m.summary;
+  if (!$("panel").hidden) closePanel();
+  const end = Date.now() + (m.countdown_s || 0) * 1000, left = () => {
+    const s = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+    $("confirmLeft").textContent = `Without an answer it won't happen. ${s < 60 ? s + " s" : Math.ceil(s / 60) + " min"} left.`;
+  };
+  $("confirmLeft").hidden = !m.countdown_s;
+  if (m.countdown_s) { left(); confirmTimer = setInterval(left, 1000); }
+  $("confirm").hidden = false; $("confirm").focus({ preventScroll: true });
+  // A tap that was meant for what was here a moment ago is not an answer.
+  $("allow").disabled = true; setTimeout(() => { $("allow").disabled = false; }, 700);
+  if (!again) alertMe();
+}
 function onMessage(m) {
   switch (m.type) {
     case "hello": $("pc").textContent = m.name || "Echo"; busy = !!m.busy; break;
     case "status":
-      busy = !!m.busy; live = !!m.live;
+      busy = !!m.busy; live = !!m.live; undo = m.undo || 0;
       break;
     case "task.update":
       $("label").textContent = m.label || "";
       if (m.state === "paused") paused = true;
-      else if (m.state === "running") { busy = true; paused = false; }
+      else if (m.state === "running") { busy = true; paused = false; undo = 0; }
       break;
     case "task.paused": paused = !!m.paused; if (m.detail) $("label").textContent = m.detail; break;
     case "task.done":
@@ -109,7 +161,9 @@ function onMessage(m) {
       say(m.summary || (m.ok ? "Done." : "That didn't work."), m.ok ? "" : "bad");
       break;
     case "say": say(m.text); break;
-    case "live.transcript": say(m.text, m.role === "user" ? "me" : ""); break;
+    case "live.transcript":
+      if (m.role === "user") answered();
+      say(m.text, m.role === "user" ? "me" : ""); break;
     case "live.state":
       live = !!m.on;
       if (m.error) say(m.error, "bad");
@@ -120,7 +174,7 @@ function onMessage(m) {
       break;
     case "live.interrupted": silence(); break;
     case "confirm.request":
-      confirmId = m.confirm_id; $("confirmText").textContent = m.summary; $("confirm").hidden = false;
+      openConfirm(m);
       break;
     case "confirm.resolved":
       if (m.confirm_id === confirmId) closeConfirm();
@@ -133,7 +187,11 @@ function onMessage(m) {
         return b;
       }));
       $("choices").hidden = !(m.choices || []).length;
-      if (!live) say(m.text);
+      say(m.text, "asks"); asks = true;
+      if (m.text !== asked) alertMe(); // not again when only the connection came back
+      asked = m.text; clearTimeout(asksTimer);
+      asksTimer = setTimeout(() => { answered(); render(); }, 180000); // Echo stops waiting then too
+      if (!$("panel").hidden) closePanel();
       break;
     case "action.point": pulse(m); break;
     case "note": say(m.text, "note"); break;
@@ -274,7 +332,7 @@ function request(text) {
   if (!text) return false;
   if (!send({ type: "task.start", id: "ph-" + Date.now().toString(36), text })) return false;
   if (!live) say(text, "me");
-  $("choices").hidden = true;
+  answered(); undo = 0; render();
   return true;
 }
 function answer(ok) {
@@ -283,6 +341,7 @@ function answer(ok) {
 $("ask").onsubmit = (e) => { e.preventDefault(); if (request($("text").value)) $("text").value = ""; };
 $("allow").onclick = () => answer(true);
 $("deny").onclick = () => answer(false);
+$("undo").onclick = () => { if (send({ type: "live.undo" })) { undo = 0; render(); } };
 $("resume").onclick = () => send({ type: "task.resume" });
 $("stop").onclick = () => {
   if (busy || paused || !live) send({ type: "task.stop" });

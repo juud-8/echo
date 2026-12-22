@@ -1899,6 +1899,10 @@ class Session:
                 elements = self.elements if self.tables_ok() else None
                 resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements, ring=self.ring)
                 agent = LiveAgent(self, backend, resolver, decider, speak=speak)
+                # Echo: Live goes off soon after a typed request; its last edits can still be undone for a while.
+                app, count, at = getattr(self, "last_edits", ("", 0, 0.0))
+                if count and time.monotonic() - at < 600:
+                    agent.undo_app, agent.undo_count, agent.undo_t = app, count, at
                 await agent.start()
                 break
             except Exception as exc:
@@ -1936,6 +1940,9 @@ class Session:
         agent, self.live = self.live, None
         if agent is None:
             return
+        # For the next Live, which can start while this one still closes. It must never keep the cleanup from running.
+        with contextlib.suppress(AttributeError):
+            self.last_edits = (agent.undo_app, agent.undo_count, agent.undo_t)
         starts = self.live_starts
         try:
             await agent.close()

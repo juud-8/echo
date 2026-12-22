@@ -1200,6 +1200,7 @@ class LiveAgent:
         self.operator = spec if isinstance(spec, str) and spec.startswith(("holo:", "owl:")) and spec.partition(":")[2] else ""
         self.undo_app = ""
         self.undo_count = 0
+        self.undo_t = 0.0  # Echo: when the last of them was made
         self.batch_edits = 0
         self.waiting_for_user = False
         self.new_speech = True
@@ -1502,9 +1503,12 @@ class LiveAgent:
             await self.backend.understand(text)
             return
         if steps := undo_steps(text):
-            self.start_undo(steps)
+            self.start_undo(steps, text)
             return
         self.cancel_tools(steering=True)
+        await self._typed_request(text)
+
+    async def _typed_request(self, text: str) -> None:
         self.user_text = text
         self.user_t = time.monotonic()  # a new request may mean a new app (key_guard)
         self.open_job(new_request=True)
@@ -1900,7 +1904,7 @@ class LiveAgent:
             if ev.final and (steps := undo_steps(self.user_text)):
                 if self.speculative is not None and not self.speculative.is_final and not getattr(self, "_spec_managed", False):
                     await self.abandon_speculative(self.user_text, "cancelled")
-                self.start_undo(steps)
+                self.start_undo(steps, self.user_text)
             elif self.user_text.strip():
                 cancelled = False
                 if ev.final and not self._spec_managed:
@@ -1943,7 +1947,10 @@ class LiveAgent:
                 return
             if ev.final:  # a whole reply, not a piece of one
                 self.trace.append({"t": round(s.clock.now(), 3), "agent": ev.text[-200:]})
-                await s.emit("live.transcript", role="agent", text=ev.text[-400:], final=True, **({} if ev.ok else {"ok": False}))
+                extra: dict = {} if ev.ok else {"ok": False}
+                if self.undo_count and self.undo_t >= self.user_t:  # edits of this request that can be taken back
+                    extra["undo"] = self.undo_count
+                await s.emit("live.transcript", role="agent", text=ev.text[-400:], final=True, **extra)
                 return
             self.agent_text += ev.text
             await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=False)
@@ -2367,16 +2374,17 @@ class LiveAgent:
                     self.batch_edits = 0
                 yield None if held else "busy: another action is running (task stop to cancel it)"
 
-    def start_undo(self, steps: int = 1) -> None:
+    def start_undo(self, steps: int = 1, words: str = "") -> None:
+        """`words`: what the user said or typed; empty when it was a button."""
         # Never wait for command acknowledgements on the session receive loop.
         if type(steps) is not int or not 1 <= steps <= 5:
             raise ValueError("invalid undo steps")
         self.cancel_tools()
-        task = asyncio.create_task(self._undo(steps))
+        task = asyncio.create_task(self._undo(steps, words))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
-    async def _undo(self, steps: int) -> None:
+    async def _undo(self, steps: int, words: str = "") -> None:
         sent = 0
         reason = ""
         try:
@@ -2392,6 +2400,14 @@ class LiveAgent:
                             break
                         self.undo_count -= 1
                         sent += 1
+            if (tell := getattr(self.backend, "undone", None)) is not None:
+                # Echo: the local loop does not read notes, it answers the user itself.
+                self.trace.append({"undo": sent, "app": app, "reason": reason})
+                if not sent and not reason and words:
+                    await self._typed_request(words)  # "go back": a page or a folder, not an edit of ours
+                else:
+                    await tell(sent, app, reason)
+                return
             if not sent and not reason:
                 # Echo: nothing of ours to undo (no edits, or the change came
                 # from clicks). "Go back" may mean the previous page or screen,
@@ -4426,7 +4442,7 @@ class LiveAgent:
                 if not self.batch_edits or self.undo_app != app:
                     self.undo_count = 0
                 self.batch_edits += 1
-                self.undo_app = app
+                self.undo_app, self.undo_t = app, time.monotonic()
                 self.undo_count += 1
             if recipe and recipe is self.recipe:
                 if verb in ARMING_VERBS:
