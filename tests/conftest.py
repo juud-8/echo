@@ -76,7 +76,47 @@ _NEEDS = {
 collect_ignore = [name for need, names in _NEEDS.items() if not (_ROOT / need).is_file() for name in names]
 
 
+# Single tests that need such a file, in test files whose other tests do not.
+_TEST_NEEDS = {
+    "scripts/ci/gate.py": (
+        "test_ci_gate.py::test_a_clean_workflow_passes",
+        "test_ci_gate.py::test_each_policy_rule_is_enforced",
+        "test_ci_gate.py::test_local_actions_need_no_pin",
+        "test_ci_gate.py::test_the_repo_workflows_pass_the_policy",
+        "test_ci_gate.py::test_every_python_dependency_is_pinned_exactly",
+        "test_ci_gate.py::test_leak_patterns",
+        "test_ci_gate.py::test_conflict_markers_are_found",
+        "test_ci_gate.py::test_the_repo_has_no_conflict_markers",
+        "test_ci_gate.py::test_a_job_key_written_plainly_still_needs_a_timeout",
+    ),
+    "scripts/ci/fill_cask.py": ("test_ci_gate.py::test_release_fills_the_cask_version_and_sha256",),
+    ".github/workflows/release.yml": ("test_version.py::test_the_release_workflow_refuses_a_tag_for_another_version",),
+    "app/Sources/FreefallCore/BrainLaunch.swift": (
+        "test_first_model.py::test_the_app_uses_the_same_static_defaults_and_hints",
+    ),
+    "app/scripts/bundle.sh": ("test_first_model.py::test_the_app_bundle_carries_the_picks_file",),
+    "app/Sources/FreefallCore/CompanionNotice.swift": ("test_ptt_overlay_fits.py::test_overlay_limit_matches_the_app",),
+    "docs/index.html": (
+        "test_site_facts.py::test_no_page_repeats_pre_release_platform_facts",
+        "test_site_facts.py::test_comparison_pages_answer_first_with_all_three_platforms",
+        "test_site_facts.py::test_home_page_has_a_dated_whats_new_linking_the_release",
+        "test_site_facts.py::test_llms_txt_says_freefall_is_not_macos_only",
+    ),
+    "protocol/freefall-protocol.v1.json": (
+        "test_hosted_services_disclosed_1250.py::test_session_created_reports_speech_to_text",
+        "test_voice_local.py::test_session_created_reports_whether_voice_stays_local",
+    ),
+}
+MISSING_FILES = {
+    f"tests/{name}": need for need, names in _TEST_NEEDS.items() if not (_ROOT / need).is_file() for name in names
+}
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    for item in items:
+        need = MISSING_FILES.get(item.nodeid.split("[", 1)[0].replace("\\", "/"))
+        if need:
+            item.add_marker(pytest.mark.skip(reason=f"needs {need}, which this public checkout leaves out"))
     if sys.platform != "win32":
         return
     for item in items:

@@ -6,6 +6,7 @@ import asyncio
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -54,8 +55,16 @@ def test_another_process_holds_it_until_it_dies():
     finally:
         holder.kill()  # no clean exit: the OS lets go of the lock
         holder.wait(10)
-    with acting.acting():
-        pass
+    # In a Windows venv, python.exe is a launcher: it is dead now, and the Python it
+    # started, which holds the lock, is ended by Windows just after it.
+    end = time.monotonic() + 10
+    while True:
+        try:
+            with acting.acting():
+                break
+        except AgentActing:
+            assert time.monotonic() < end, "the lock outlived the process that held it"
+            time.sleep(0.05)
 
 
 def test_the_lock_is_fixed_per_user_not_per_data_dir(tmp_path, monkeypatch):

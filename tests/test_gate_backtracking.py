@@ -16,6 +16,8 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 from freefall.safety import gate as g
 
 DATA = json.loads(
@@ -33,7 +35,11 @@ FLOOR_MS = 0.5
 # Linear growth doubles the time when the input doubles; quadratic is 4x.
 MAX_RATIO = 3.0
 # Python 3.11 to 3.13 on an M-series Mac: the slowest unit takes about 2.5 ms.
-CAP_MS = 10.0
+# Windows PCs vary much more: a 2017 desktop i5-7500 takes 12 to 19 ms there, growing
+# linearly, which is what the pairs in _sweep check on every machine.
+CAP_MS = 40.0 if sys.platform == "win32" else 10.0
+# The sweep is split so its parts can run side by side.
+PARTS = 4
 # A search this slow at a small size is exponential: fail before larger ones.
 ABORT_MS = 200.0
 
@@ -81,9 +87,9 @@ CASE_S = 10.0
 STALL_S = 120.0
 
 
-def _sweep(say) -> None:
+def _sweep(say, part: int) -> None:
     say("ready")
-    for prefix in DATA["prefixes"]:
+    for prefix in DATA["prefixes"][part::PARTS]:
         for unit in DATA["units"]:
             for name, check in CHECKS.items():
                 label = f"{name} {prefix!a} + {unit!a}"
@@ -112,9 +118,10 @@ def _sweep(say) -> None:
     say("done")
 
 
-def test_every_deny_pattern_stays_linear_on_adversarial_repeats():
+@pytest.mark.parametrize("part", range(PARTS))
+def test_every_deny_pattern_stays_linear_on_adversarial_repeats(part):
     child = subprocess.Popen(
-        [sys.executable, __file__],
+        [sys.executable, __file__, str(part)],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -161,4 +168,4 @@ def test_every_deny_pattern_stays_linear_on_adversarial_repeats():
 
 
 if __name__ == "__main__":
-    _sweep(lambda line: print(line, flush=True))
+    _sweep(lambda line: print(line, flush=True), int(sys.argv[1]))
