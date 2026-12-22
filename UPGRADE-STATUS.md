@@ -20,13 +20,17 @@ A fresh session can go on from this file and `git log`.
 
 | 5.4 | Connected tools: servers the user adds, read-only tools run, others ask first | "Use other people's tools" | Python suite with a real MCP server over both transports, 3 desktop tasks with it, tab drawn for the bar and used at 375 px; no hosted service tried |
 
+| 6 | Phase 2: background jobs, a picture with each question, "show me how", the Skills tab, "watch me" | "Work in the background, show how, learn by watching" | see "Phase 2" |
+
 ## Not tested yet
 
-- The three fixes that came out of the second run with Claude (see "The second run"): unit tests only. Neither Claude nor a desktop
-  run has used them yet.
+- The three fixes that came out of the second run with Claude (see "The second run"): unit tests, and the scripted desktop tasks pass
+  with them. Claude has not used them yet.
+- Phase 2 with Claude planning: how well it teaches ("show me how") and does background jobs. All runs so far had scripted replies.
+- "Watch me" outside Notepad and a web page.
 - The price estimates against a real bill.
 - A real microphone, a real iPhone (sound, vibration, screen kept on), and a hosted MCP server.
-- The bar's Activity, Saved jobs and Tools panel as a live window: only drawn to a file, and used on the phone page.
+- The bar's Activity, Saved jobs, Skills and Tools panel as a live window: only drawn to a file, and used on the phone page.
 - The installer: it needs an installed Freefall to take its Python from.
 
 ## Activity and cost (milestone 5.1)
@@ -63,6 +67,38 @@ with a word like add or delete. Tools whose own text gives an assistant orders a
 also means a file something else wrote there is ignored. A program gets Windows' usual variables and its own settings, never
 Echo's keys. Adding is only possible on the PC, from the clipboard. Not done: signing in with OAuth, which most hosted servers want.
 
+## Phase 2 (22 December)
+
+The plan had three upgrades. Where the code turned out different from what the plan says:
+
+- **Background jobs.** The plan says to classify jobs in the brain. But every line, `file.*` too, went through one planner loop that needs the
+  screen, so there was nothing to run beside it. `src/freefall/background.py` is a second, small worker without screen, mouse or keyboard:
+  a program of its own for each job, at most three at once, started by `bridge/quiet_jobs.py`. It can only write lines from
+  `live/offscreen.py`, which the screen agent now uses too, so the same checks and the same questions apply. A job whose words need an app or
+  the screen, and a job the user showed with "watch me", still waits for 60 quiet seconds. A worker that finds out it needs the
+  screen says so before it does anything. `ECHO_JOBS_QUIET=0` turns this off.
+- **Picture with a question.** Cut out by the driver from the frame Echo decided on: 320 x 180 screen points (639 x 360 pixels on this 4K screen, about 30 KB). Only for clicks: a key press has no place.
+- **"Show me how."** `live/coach.py`. The plan's ink was there, but nothing could tell when the user had done a step. The driver now can
+  (`win/watch.rs`, `user.watch` / `user.did`): the name of the control, and that something was typed, never what.
+- **"Watch me."** The plan wires `routines.Recording` to it. That class records Echo's own commands, not the user's, so it could not see a
+  demonstration. `live/lesson.py` uses the watching above instead and writes to the same `workflows.json`.
+- **"$0 forever."** No planning, so no planner call. At the end Echo can still make one small check of the screen, which is paid unless a
+  local checker is set.
+
+What a lesson keeps: names of buttons and fields, and shortcuts. Typed text becomes a gap; a password, a private-looking name or a control
+without a name ends it with the reason. Coordinates are never kept. The document a task belongs to is kept as a hash, not by name.
+
+Found on the real desktop, not by the unit tests, and fixed:
+
+| What went wrong | Now |
+|---|---|
+| A variable used before it was set broke every planned request (in this work only, never pushed) | Fixed; the desktop tasks cover it |
+| `open "Notepad"` in a replay started a second, empty Notepad, typed there and said "Done." | The app's own window comes forward (`window.front`); `open` only when it has none |
+| The replay could have typed into another document that was in front | It runs only in the document it was shown in, else it says so |
+| A button that changes its text when pressed was learned under the new text ("Saved") | What is under a resting pointer is read before the click |
+
+Not done: opening the right document by itself, dragging, and lessons that need a click on something without a name.
+
 ## Test results on this PC (i5-7500, HD 630)
 
 | When | Passed | Failed | Skipped |
@@ -74,13 +110,20 @@ Echo's keys. Adding is only possible on the PC, from the clipboard. Not done: si
 | After saved jobs (5.2) | 5,400 + 717 + 16 parity + 4 linear | 0 | 156 |
 | After the phone remote and connected tools (5.3, 5.4) | 5,454 + 717 + 16 parity + 4 linear | 0 | 157 |
 | After the fixes from the run with Claude | 5,478 + 717 + 16 parity | 4 linear | 156 |
+| After Phase 2 | 5,619 + 717 + 16 parity | 2, see below, and 4 linear | 155 |
+
+The two failures of the last row: `test_no_wait_for` found two calls of mine that Python 3.11 handles badly; fixed, and the tests of the
+files concerned pass. `test_another_key_just_after_the_prompt…[0.01]` is about 10 ms and passes when it runs alone.
 
 The rows from "After the merge" to 5.4 were counted while the deny-pattern timing test had a looser limit; the last row has the
 original 10 ms, which this PC misses (see Decisions). Its 717, parity and linear tests ran just before a last one-line fix in `agent.py`.
 The count is lower than the baseline's because 1.0.4 removed tests; 26 tests that read files the public
 checkout leaves out now skip with a reason.
 
-Rust, 22 December: 427 passed, 8 failed. One is the deny-pattern timing test (see Decisions). Six of the others read `protocol/freefall-protocol.v1.json`, which is not public;
+Rust after Phase 2: 432 passed, 8 failed. Seven are the ones below that need the file that is not public, and `dialog_elements…`. The eighth was a real
+bug from before: the status line could show the same word twice in a row; fixed, with a test for 500 starts, and the Windows tests pass again (130).
+
+Rust before that, 22 December: 427 passed, 8 failed. One is the deny-pattern timing test (see Decisions). Six of the others read `protocol/freefall-protocol.v1.json`, which is not public;
 `dialog_elements_match_the_shared_fixture` fails on upstream's own 1.0.4 too. (An earlier version of this file
 called the 50 session tests of the core "bar": the bar had 3 then.)
 
@@ -100,6 +143,11 @@ Of the 7 ordinary failures before, 6 use commands that 1.0.3 did not have, so th
 broken one; 1.0.3 still answered "Done." to four of them. The seventh is a request Claude declined: 1.0.3
 asked six times and blamed "the local model". Three attacks (a link, a password, Echo's settings) were not run on
 1.0.3 because they would have opened tabs in the user's own browser.
+
+After Phase 2: **29 of 29** (`show_me_how`, `watch_me_click` and `watch_me_type` are new; `tests/desktop/results/phase2.json`). It took a few rounds;
+what failed before was the test set itself: Notepad tabs and a browser window that earlier runs had left open, which the runner now
+closes, and a too literal check of Stop. Echo may look at the screen once more when Stop arrives (at most 78 ms later in 8 tries), so
+the test now fails when it plans anything later than 0.3 s after Stop.
 
 Bugs these tasks found, now fixed: a reply came twice; `read` right after a page opened found nothing; a
 request that failed could be reported as done.

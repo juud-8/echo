@@ -214,6 +214,30 @@ fn render_ink(p: &Pen, i: &Ink, alpha: f32) -> Result<(), String> {
         let left = (x - tw / 2.).clamp(margin, (w - tw - margin).max(margin));
         let top = (y - th / 2.).clamp(margin, (h - th - margin).max(margin));
 
+        // Echo's coach: a glow around the control the note is about, [x, y, w, h].
+        if let Some([bx, by, bw, bh]) = a["box"].as_array().and_then(|b| {
+            let n: Vec<f32> = b.iter().filter_map(|v| v.as_f64()).map(|v| v as f32).collect();
+            <[f32; 4]>::try_from(n).ok()
+        }) {
+            let gap = 4. * k;
+            let (bx, by) = (bx * sx - gap, by * sy - gap);
+            let (bw, bh) = (bw * sx + 2. * gap, bh * sy + 2. * gap);
+            for (spread, strength) in [(11., 0.10), (7., 0.18), (3.5, 0.32)] {
+                let s = spread * k;
+                p.round_rect_line(
+                    bx - s / 2.,
+                    by - s / 2.,
+                    bw + s,
+                    bh + s,
+                    8. * k + s / 2.,
+                    Rgba::hex(color, strength * alpha),
+                    s,
+                );
+            }
+            p.round_rect_line(bx, by, bw, bh, 8. * k, white, 5. * k);
+            p.round_rect_line(bx, by, bw, bh, 8. * k, ink, 3. * k);
+        }
+
         // Optional pointer arrow from nearest card edge to (arrow_x, arrow_y).
         if a["arrow_x"].is_number() && a["arrow_y"].is_number() {
             let ax = (num(a, "arrow_x") + 0.5) * sx;

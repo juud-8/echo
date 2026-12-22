@@ -51,6 +51,12 @@ pub fn role(control_type: i32) -> &'static str {
     }
 }
 
+/// Echo: something a person would name when they say what they clicked, unlike
+/// the text or picture inside it and the pane around it.
+pub fn is_control(control_type: i32) -> bool {
+    !matches!(role(control_type), "text" | "image" | "window" | "group" | "document")
+}
+
 /// UIA_*PropertyId values the backend's one cache request holds. The value
 /// (ValuePattern.Value) is deliberately not cached: it is read afterwards for
 /// text fields only, and never for a password field or anything under it.

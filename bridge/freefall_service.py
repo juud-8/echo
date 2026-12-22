@@ -70,6 +70,11 @@ BRAIN_PY = _brain_python()
 BRAIN_SRC = _brain_src()
 CLIENT = _client()
 KEYS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "SUBQ_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY")
+FOLDERS = {
+    "ECHO_ACTIVITY_DIR": str(Path.home() / ".freefall" / "activity"),  # what calls cost, and the daily limit
+    "ECHO_JOBS_DIR": str(Path.home() / ".freefall" / "jobs"),  # "every weekday at 8, ..." when it is spoken
+    "ECHO_TOOLS_DIR": str(Path.home() / ".freefall" / "tools"),  # other people's tools the user added
+}
 BOOT = (
     "import sys, runpy; sys.path.insert(0, sys.argv.pop(1)); sys.path.append(sys.argv.pop(1)); "
     "sys.argv[0] = 'freefall'; runpy.run_module('freefall.cli', run_name='__main__')"
@@ -298,9 +303,7 @@ class FreefallService:
         if os.environ.get("ECHO_RECORD") == "1":
             # Every planner step's screenshot, prompt and reply (live/recorder.py).
             env["ECHO_RECORD_DIR"] = str(ROOT / "logs" / "tasks")
-        env["ECHO_ACTIVITY_DIR"] = str(Path.home() / ".freefall" / "activity")  # what calls cost, and the daily limit
-        env["ECHO_JOBS_DIR"] = str(Path.home() / ".freefall" / "jobs")  # "every weekday at 8, ..." when it is spoken
-        env["ECHO_TOOLS_DIR"] = str(Path.home() / ".freefall" / "tools")  # other people's tools the user added
+        env.update(FOLDERS)
         self.brain = await asyncio.create_subprocess_exec(
             str(BRAIN_PY), "-I", "-B", "-c", BOOT, str(BRAIN_SRC), str(SPEECH), "serve", "--port", str(PORT),
             env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,

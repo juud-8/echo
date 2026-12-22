@@ -31,6 +31,14 @@ header{display:flex;align-items:center;gap:10px;padding:8px 16px}
 #log .bad{color:var(--stop)}
 .card{margin:0 16px 10px;padding:14px;border:2px solid var(--warn);border-radius:14px;background:var(--panel);outline:none}
 .card h2{margin:0 0 6px;font-size:18px;line-height:1.3;color:var(--warn)}
+#confirmPic{position:relative;width:100%;max-width:320px;margin:0 auto 10px;border-radius:10px;overflow:hidden;line-height:0}
+#confirmPic img{width:100%;height:auto}
+#confirmAt{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border:3px solid var(--warn);border-radius:50%;box-shadow:0 0 0 1px #000,inset 0 0 0 1px #000;pointer-events:none}
+#confirmAt::before,#confirmAt::after{content:"";position:absolute;background:var(--warn)}
+#confirmAt::before{left:50%;top:-12px;width:2px;height:12px;margin-left:-1px;box-shadow:0 50px 0 var(--warn)}
+#confirmAt::after{top:50%;left:-12px;width:12px;height:2px;margin-top:-1px;box-shadow:50px 0 0 var(--warn)}
+/* Allow and Don't allow stay in view: the picture shows the place, so the whole screen makes room. */
+@media (max-height:780px){#screen:has(~#confirm:not([hidden]) #confirmPic:not([hidden])){display:none}}
 .card #confirmLeft{margin:-6px 0 12px;color:var(--dim);font-size:14px}
 .card p{margin:0 0 12px;overflow-wrap:anywhere;max-height:30dvh;overflow-y:auto}
 .row{display:flex;gap:10px}.row button{flex:1}
@@ -50,8 +58,8 @@ input::placeholder{color:var(--dim)}
  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 .bar{display:flex;align-items:center;gap:8px;padding:8px 16px}
 .bar:empty{display:none}
-#tabs{display:flex;gap:4px;flex:1;min-width:0;overflow-x:auto}
-#tabs button{border-color:transparent;background:none;color:var(--dim);padding:0 12px;white-space:nowrap}
+#tabs{display:flex;gap:0;margin-left:-8px;flex:1;min-width:0;overflow-x:auto}
+#tabs button{border-color:transparent;background:none;color:var(--dim);padding:0 9px;font-size:15px;white-space:nowrap}
 #tabs [aria-current]{background:var(--panel);color:var(--text);font-weight:600}
 #panelBody{flex:1;min-height:0;overflow-y:auto;padding:8px 16px 16px}
 #panelHead{margin:0;font-size:20px;line-height:1.3;outline:none}
@@ -59,7 +67,7 @@ input::placeholder{color:var(--dim)}
 #panelNote{margin:4px 0 0;color:var(--dim);font-size:14px}
 #chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px}
 #chips span{color:var(--dim);font-size:15px;margin-right:4px}
-#chips button{border-radius:22px}
+#chips span:empty{display:none}#chips button{border-radius:22px}
 #rows{list-style:none;margin:16px 0 0;padding:0}
 #rows li{position:relative;padding:12px 0 12px 20px;border-top:1px solid var(--line);overflow-wrap:anywhere}
 #rows li::before{content:"";position:absolute;left:2px;top:20px;width:8px;height:8px;border-radius:50%;background:var(--dim)}

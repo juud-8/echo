@@ -647,6 +647,9 @@ class LocalLiveBackend:
                 self.host.clear_paused()
         confirm = self.host.open_confirm() if self.host is not None else None
         listening = bool(confirm or self._question)
+        if not self._busy and getattr(getattr(self.host, "s", None), "lesson", None) is not None:
+            await self._new_request(text)  # it watches the user: this is about that (lesson.py)
+            return
         if not listening and not self._busy and is_stop(text):
             # "Stop" with nothing running (or said to somebody else): there is nothing to do.
             # 2026-12-21: "para, para, para..." reached the planner, which clicked a Stop button.
@@ -757,18 +760,32 @@ class LocalLiveBackend:
             return
         from .. import jobs
 
-        saved = jobs.take(goal)  # Echo: "every weekday at 8, open my mail" is kept, not done now
-        if saved is not None:
-            await self._say(saved)
+        host = getattr(self, "host", None)
+        store = getattr(host, "workflows", None)
+        said = None
+        if getattr(host, "s", None) is not None:
+            from . import lesson
+
+            said = await lesson.take(host, goal, self._tell) or lesson.missing(store, goal)
+        said = said or jobs.take(goal)  # Echo: "every weekday at 8, open my mail" is kept, not done now
+        if said is not None:
+            await self._say(said)
             return
         self._goal, self._tries, self._busy = goal, 0, True
-        lines = self._instant_lines(goal) or await self._named_clicks(goal)
+        # A task the user showed Echo is done the way they showed it, whatever else its name could mean.
+        taught = store is not None and store.taught(goal) is not None
+        lines = None if taught else self._instant_lines(goal) or await self._named_clicks(goal)
         if lines:
             # Echo (BRIEF-13): "scroll down", "press escape", "open Spotify" run
             # at once through act (same gates), without the cloud planner.
             await self._call("act", {"lines": lines})
             return
         await self._call("operate", {"goal": goal})
+
+    async def _tell(self, text: str) -> None:
+        """Something Echo has to say by itself: not over a request that runs."""
+        if not self._busy:
+            await self._say(text)
 
     async def _named_clicks(self, goal: str) -> list[str] | None:
         """ "click Export" with Export in front of the user: Windows lists it by name, so nobody has

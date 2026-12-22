@@ -5,3 +5,6 @@ New in 1.0.4
 •  Scrolling works now
 •  I work in Blender and Photoshop by script
 •  I know 30+ popular apps
+•  Say "show me how to…" and I point, you click
+•  Say "watch me" and I learn the task
+•  Jobs with files run while you work

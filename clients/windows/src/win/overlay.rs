@@ -460,8 +460,8 @@ fn thinking_word_index(seed: u64, slot: usize, len: usize) -> usize {
         let j = ((rng >> 33) as usize) % (i + 1);
         order.swap(i, j);
     }
-    if block > 0 && pos == 0 {
-        let prev_last = thinking_word_index(seed, slot - 1, len);
+    if block > 0 && pos < 2 {
+        let prev_last = thinking_word_index(seed, slot - pos - 1, len);
         if order[0] == prev_last {
             order.swap(0, 1);
         }
@@ -1966,6 +1966,15 @@ mod tests {
         let matrix = render_dpi_contrast_surface().unwrap();
         let png = matrix.encode_png().unwrap();
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    }
+
+    #[test]
+    fn no_thinking_word_comes_twice_in_a_row_whatever_the_start() {
+        let len = ECHO_THINKING_EN.len();
+        for seed in 0..500u64 {
+            let words: Vec<usize> = (0..3 * len).map(|slot| thinking_word_index(seed.wrapping_mul(0x9E37_79B9), slot, len)).collect();
+            assert!(words.windows(2).all(|w| w[0] != w[1]), "seed {seed}");
+        }
     }
 
     #[test]

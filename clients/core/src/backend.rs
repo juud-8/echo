@@ -38,6 +38,14 @@ pub trait Microphone {
     fn flush_voice(&mut self) {}
 }
 
+/// Echo: tells which control the user clicked and which shortcut they pressed,
+/// while Echo guides them or watches a task. Off, it reads nothing at all.
+pub trait Watcher {
+    fn set(&mut self, on: bool);
+    /// What the user did since the last call, in order.
+    fn drain(&mut self) -> Vec<crate::protocol::UserDid>;
+}
+
 pub struct NativeCrop {
     pub jpeg: Vec<u8>,
     pub rect: [u32; 4],
@@ -167,6 +175,15 @@ pub trait Input {
     }
     /// Echo: whether [`Input::open`] works here (capability `open`).
     fn can_open(&self) -> bool {
+        false
+    }
+    /// Echo: `window.front`: bring a window of the running app `app` to the front, starting
+    /// nothing. False when it has no window.
+    fn front(&mut self, _app: &str) -> bool {
+        false
+    }
+    /// Echo: whether [`Input::front`] works here (capability `window.front`).
+    fn can_front(&self) -> bool {
         false
     }
 }

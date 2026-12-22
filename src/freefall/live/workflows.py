@@ -27,12 +27,11 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-from ..app_notes import AppStore
 from ..commands import Command, parse_line, quote
+from ..learned import SCHEMA_VERSION, Learned, values
 from ..safety.gate import fast_name_ok
 from .skills import Recipe, program
 
-SCHEMA_VERSION = 1
 SHIPPED_LIBRARY = Path(__file__).with_name("workflow_library.json")
 KNOWN_FOLDERS = ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos")
 
@@ -73,6 +72,9 @@ class ReplayMatch:
     lines: list[str]
     summary: str
     params: dict[str, str]
+    # A task the user showed: for each app it goes to, {"app": its program, "in": the mark of
+    # the document its steps are for, "" for any}. None: Echo learned it by itself.
+    places: list[dict[str, str]] | None = None
 
 
 def detect_win_lang() -> str:
@@ -263,8 +265,14 @@ def parameterize_trace(
 def _render_workflow(wf: dict[str, Any], match: re.Match, store: str) -> ReplayMatch | None:
     defaults = wf.get("defaults") or {}
     params: dict[str, str] = {}
+    said = match.groupdict()
+    if wf.get("taught"):
+        given = values(wf, said.get("rest"))
+        if given is None or said.get("rest") and not given:
+            return None  # too little for its gaps, or more than its name: another request
+        said = dict(zip(wf.get("params") or [], given))
     for pname in wf.get("params") or []:
-        raw = match.groupdict().get(pname)
+        raw = said.get(pname)
         val = (raw or defaults.get(pname) or "").strip()
         if not _safe_param_value(val):
             return None
@@ -289,6 +297,11 @@ def _render_workflow(wf: dict[str, Any], match: re.Match, store: str) -> ReplayM
         rendered.append(line)
     if not rendered:
         return None
+    places = None
+    if wf.get("taught"):
+        places = [p for p in wf.get("places") or [] if isinstance(p, dict) and isinstance(p.get("app"), str)]
+        if not rendered[0].startswith("open ") or len(places) != sum(line.startswith("open ") for line in rendered):
+            return None  # not as save_taught wrote it
     summary_tpl = str(wf.get("summary") or "Done.")
     try:
         summary = summary_tpl.format(**params)
@@ -300,17 +313,18 @@ def _render_workflow(wf: dict[str, Any], match: re.Match, store: str) -> ReplayM
         lines=rendered,
         summary=summary,
         params=params,
+        places=places,
     )
 
 
-class WorkflowStore(AppStore):
+class WorkflowStore(Learned):
     """Two-store Experience Replay manager (shipped generic library + local personal store)."""
 
     def __init__(self, cfg=None, *, shipped_path: Path | None = None, win_lang: str | None = None):
         root = getattr(cfg, "data_dir", None)
         if not isinstance(root, (str, Path)) or not str(root).strip():
             root = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "Freefall"
-        super().__init__(Path(root) / "workflows.json")
+        super().__init__(root)
         self.shipped_path = shipped_path or SHIPPED_LIBRARY
         self.win_lang = win_lang or detect_win_lang()
         self._shipped: list[dict[str, Any]] | None = None
@@ -325,29 +339,6 @@ class WorkflowStore(AppStore):
         except Exception:
             self._shipped = []
         return self._shipped
-
-    def read_personal(self) -> list[dict[str, Any]]:
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return []
-        except Exception:
-            return []
-        if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
-            return []
-        wfs = data.get("workflows")
-        return [w for w in wfs if isinstance(w, dict)] if isinstance(wfs, list) else []
-
-    def _write_personal(self, workflows: list[dict[str, Any]]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "schema_version": SCHEMA_VERSION,
-            "store": "personal",
-            "workflows": workflows[:64],
-        }
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        os.replace(tmp, self.path)
 
     def match(self, request: str, *, app: str = "", win_lang: str | None = None) -> ReplayMatch | None:
         if not isinstance(request, str) or not request.strip() or "\n" in request:
@@ -414,13 +405,43 @@ class WorkflowStore(AppStore):
         try:
             with self._locked():
                 existing = self.read_personal()
+                if self.taught(request.strip()) is not None:
+                    return False  # the user showed how: that stays as it is
                 kept = []
                 for old in existing:
                     if old.get("intent", "").casefold() == wf["intent"].casefold() and old.get("app") == wf["app"]:
                         wf["verified_runs"] = int(old.get("verified_runs", 1)) + 1
                     else:
                         kept.append(old)
-                self._write_personal([wf, *kept[:63]])
+                self._write_personal([wf, *kept])
             return True
         except Exception:
             return False
+
+    def save_taught(self, task: str, app: str, steps: list[str], labels: list[str],
+                    places: list[dict[str, str]] | None = None) -> dict[str, Any] | None:
+        """Keep a task the user showed (live/lesson.py), in the place of an older one with this name."""
+        places = places or [{"app": program(app), "in": ""} for s in steps if s.startswith("open ")]
+        if not steps or len(steps) > 16 or contains_sensitive(task) or not all(_validate_step_template(s) for s in steps):
+            return None
+        name = re.sub(r"\\?\s+", r"\\s+", re.escape(task))
+        wf = {
+            "schema_version": SCHEMA_VERSION,
+            "id": f"taught.{program(app) or 'desktop'}",
+            "intent": task,
+            "pattern": rf"(?i)^(?:please\s+)?{name}(?:\s*(?:,|:|\bfor\b|\bwith\b)\s*:?\s*(?P<rest>.+?))?\s*[.!]?$",
+            "app": program(app) or "desktop",
+            "app_version": "",
+            "win_lang": self.win_lang,
+            "params": [f"p{i}" for i in range(1, len(labels) + 1)],
+            "labels": labels,
+            "steps": steps,
+            "places": places,
+            "summary": "Done.",
+            "verified_runs": 0,
+            "taught": True,
+        }
+        with self._locked():
+            old = self.read_personal()
+            self._write_personal([wf, *(w for w in old if str(w.get("intent", "")).casefold() != task.casefold())])
+        return wf

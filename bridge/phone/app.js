@@ -2,7 +2,7 @@
 const $ = (id) => document.getElementById(id);
 const KEY = "echo.key";
 let ws = null, opened = false, retry = 0, timer = 0, alive = 0;
-let showScreen = true, confirmId = null, frameUrl = null, live = false, busy = false, paused = false;
+let showScreen = true, confirmId = null, confirmFor = "", frameUrl = null, live = false, busy = false, paused = false;
 let audio = null; // {ctx, stream, node, playing:Set, at}
 let micWanted = false;
 let undo = 0, asks = false, asked = "", asksTimer = 0, confirmTimer = 0; // edits to take back; Echo waits for an answer
@@ -123,7 +123,18 @@ document.addEventListener("visibilitychange", () => {
   else subscribe();
 });
 
-function closeConfirm() { confirmId = null; clearInterval(confirmTimer); $("confirm").hidden = true; }
+function closeConfirm() { confirmId = null; clearInterval(confirmTimer); $("confirm").hidden = true; showTarget({}); }
+let targetUrl = "";
+function showTarget(m) { // the button Echo asks about, cut out of the PC screen
+  if (targetUrl) URL.revokeObjectURL(targetUrl);
+  targetUrl = ""; $("confirmPic").hidden = true; $("confirmImg").removeAttribute("src");
+  if (typeof m.picture !== "string" || !Array.isArray(m.at)) return;
+  try { targetUrl = URL.createObjectURL(new Blob([Uint8Array.from(atob(m.picture), (c) => c.charCodeAt(0))], { type: "image/jpeg" })); } catch { return; }
+  $("confirmImg").onerror = () => { $("confirmPic").hidden = true; };
+  $("confirmImg").src = targetUrl;
+  $("confirmAt").style.left = m.at[0] * 100 + "%"; $("confirmAt").style.top = m.at[1] * 100 + "%";
+  $("confirmPic").hidden = false;
+}
 function answered() {
   asks = false; asked = ""; clearTimeout(asksTimer); $("choices").hidden = true;
   document.querySelectorAll("#log .asks").forEach((p) => { p.className = ""; });
@@ -131,7 +142,8 @@ function answered() {
 function openConfirm(m) {
   const again = m.confirm_id === confirmId; // the same one, after the connection came back
   closeConfirm();
-  confirmId = m.confirm_id; $("confirmText").textContent = m.summary;
+  confirmId = m.confirm_id; confirmFor = m.id || ""; $("confirmText").textContent = m.summary;
+  showTarget(m);
   if (!$("panel").hidden) closePanel();
   const end = Date.now() + (m.countdown_s || 0) * 1000, left = () => {
     const s = Math.max(0, Math.ceil((end - Date.now()) / 1000));
@@ -157,7 +169,8 @@ function onMessage(m) {
       break;
     case "task.paused": paused = !!m.paused; if (m.detail) $("label").textContent = m.detail; break;
     case "task.done":
-      busy = paused = false; $("label").textContent = ""; $("choices").hidden = true; closeConfirm();
+      busy = paused = false; $("label").textContent = ""; $("choices").hidden = true;
+      if (!String(confirmFor).startsWith("job-")) closeConfirm(); // a saved job in the background still waits
       say(m.summary || (m.ok ? "Done." : "That didn't work."), m.ok ? "" : "bad");
       break;
     case "say": say(m.text); break;

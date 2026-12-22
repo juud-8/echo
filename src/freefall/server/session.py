@@ -6,6 +6,7 @@ import contextlib
 import json
 import math
 import os
+import re
 import struct
 import sys
 import time
@@ -18,7 +19,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from .. import draw, instant
+from .. import draw, instant, learned
 from ..app_notes import AppNotes
 from ..audio import local_speech
 from ..audio.local_speech import LocalSpeechError, is_local
@@ -373,6 +374,9 @@ class Session:
         self.app_notes = getattr(cfg, "app_notes", True)  # per-app notes in the prompt
         self.last_error = None
         self.capabilities = set()
+        # Echo: who gets what the user does (`user.did`) while it guides or watches them.
+        self.user_watch = None
+        self.lesson = None  # the task the user is showing Echo (live/lesson.py)
         # (t, verb, line) per acknowledged mutating command, newest ACTION_TIMES_KEPT
         # only: the lines hold typed text, and benches read just their own run.
         self.acted: deque[tuple] = deque(maxlen=ACTION_TIMES_KEPT)
@@ -473,8 +477,9 @@ class Session:
         script lines) while a page gives orders, and for a connected tool that may
         change something (`step`: what it does)."""
         key = uuid.uuid4().hex
-        step = step or f"Next step: {line.strip()[:90]}"
-        what = f"{why[0].upper()}{why[1:]}. {step}" if why else step
+        from ..live.offscreen import question
+
+        what = question(line, why, step)
         await self.label("Waiting for you")
         self.open_confirm = (key, what)
         approved = await self.request(
@@ -1171,6 +1176,8 @@ class Session:
                 await self.insert_answer(d.get("text"))
             case "draw.event":
                 self.draw_event(d)
+            case "user.did":
+                self.user_did(d)
             case "live.start":
                 # The client already has a live.state with the reason; keep the
                 # session open so it can retry. Direct callers (bench) still get it.
@@ -1237,6 +1244,34 @@ class Session:
                     await self.publish_tasks()
             case _:
                 raise ValueError("unknown event")
+
+    async def watch_user(self, to, task: str = "") -> None:
+        """Echo: from now on `to(did)` gets what the user does; None ends it.
+        `task` is what the user sees about it."""
+        self.user_watch = to
+        await self.emit("user.watch", on=to is not None, **({"task": task} if task else {}))
+
+    async def bring_forward(self, app: str) -> None:
+        """Echo: the running app's window to the front; `state` says when it is. It starts nothing."""
+        if "window.front" in self.capabilities:
+            await self.emit("window.front", app=app)
+
+    def user_did(self, d) -> None:
+        """`user.did`: the control the user clicked, a shortcut, or that they typed. Only the
+        fields known here go on, so nothing a client might add (typed text) reaches anybody."""
+        if d.get("did") not in ("click", "keys", "typed"):
+            raise ValueError("invalid user.did")
+        did = {"did": d["did"], **{k: True for k in ("right", "double", "secure") if d.get(k) is True}}
+        for k, longest in (("keys", 40), ("role", 40), ("title", 200), ("program", 80)):
+            if isinstance(v := d.get(k), str) and (v := " ".join(v.split())[:longest]):
+                did[k] = v
+        if did.get("secure"):
+            did.pop("title", None)
+        front, title = self.state.get("front_program"), self.state.get("front_title")
+        if isinstance(front, str) and isinstance(title, str) and re.sub(r"(?i)\.exe$", "", front).lower() == did.get("program"):
+            did["place"] = learned.place(title)
+        if self.user_watch is not None:
+            self.user_watch(did)
 
     def draw_event(self, d):
         """`draw.event` from the client: the user cleared or dismissed drawings,
@@ -1946,6 +1981,12 @@ class Session:
         with contextlib.suppress(AttributeError):
             self.last_edits = (agent.undo_app, agent.undo_count, agent.undo_t)
         starts = self.live_starts
+        from ..live import lesson
+
+        await lesson.drop(self)
+        if self.user_watch is not None:
+            with contextlib.suppress(Exception):
+                await self.watch_user(None)
         try:
             await agent.close()
         finally:

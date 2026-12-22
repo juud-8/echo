@@ -344,12 +344,12 @@ class WireGate(SafetyGate):
         await s.label("Waiting for you")
         # A floor on the target names what the line lands on: `press space
         # (button "Delete selected")`, `press #2 (button "OK" in dialog ...)`.
-        target = (
+        lands_on = (
             verdict.reason.removeprefix("target is ")
             if verdict.reason.startswith("target is ")
             else (verdict.reason if verdict.reason.startswith("the focused element") else "")
         )
-        what = f"{cmd.raw} ({target})" if target else describe_command(cmd)
+        what = f"{cmd.raw} ({lands_on})" if lands_on else describe_command(cmd)
         outside = verdict.backend == self.OUTSIDE
         if outside:
             line = cmd.raw if len(cmd.raw) <= 90 else cmd.raw[:89] + "\u2026"
@@ -363,6 +363,11 @@ class WireGate(SafetyGate):
         except Exception:  # noqa: BLE001 - recording only
             pass
         s.open_confirm = (key, what)  # Echo: a spoken yes/no answers it (live/voice.py)
+        # Echo: where it is, for a picture of the button next to the question on the phone.
+        newest = s.ring.newest()
+        place = target(cmd, newest) if newest is not None and "x1" not in cmd.args else None
+        shown = {"at": [place["x"], place["y"]], "seq": newest.seq} if place and all(
+            type(place[k]) is int and place[k] >= 0 for k in ("x", "y")) else {}
         approved = await s.request(
             key,
             "confirm.request",
@@ -371,6 +376,7 @@ class WireGate(SafetyGate):
             cmd_id=s.cmd_id,
             summary=what + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
             countdown_s=60,
+            **shown,
         )
         s.open_confirm = None
         if outside:

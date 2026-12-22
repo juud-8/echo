@@ -192,6 +192,8 @@ pub struct RunHooks {
     /// between brain messages and before every command (Esc twice stops
     /// everything, other input takes over).
     pub user_events: UserMonitor,
+    /// Echo: names what the user clicks while Echo guides or watches (None: it cannot).
+    pub watcher: Option<Box<dyn crate::backend::Watcher>>,
     /// Echo: shows confirmations on screen (None: denied, as headless).
     pub confirmer: Option<Box<dyn crate::safety::Confirmer>>,
     /// Echo: the on-screen companion (None: nothing drawn).
@@ -216,6 +218,7 @@ impl RunHooks {
         RunHooks {
             target: FAKE_TARGET,
             user_events: Box::new(Vec::new),
+            watcher: None,
             confirmer: None,
             overlay: None,
             mic: None,
@@ -293,6 +296,9 @@ pub fn run_with_output(
     let t = WsTransport::connect(&a.brain, Duration::from_secs(5))?;
     let mut c = Client::new(cfg, t, backends);
     c.set_user_monitor(hooks.user_events);
+    if let Some(watcher) = hooks.watcher {
+        c.set_watcher(watcher);
+    }
     if let Some(confirmer) = hooks.confirmer {
         c.set_confirmer(confirmer);
     }
@@ -507,6 +513,7 @@ fn run_serve<T: Transport>(
     const LONGEST: Duration = Duration::from_secs(30);
     let mut voice = false;
     c.action_points = Some(Vec::new());
+    c.show_targets = true;
     let mut talk = false; // the Echo bar's mic button: one request, voice commands on or off
     let mut recording: Option<(Instant, bool, Option<Instant>)> = None; // start, heard, quiet since
     use std::sync::mpsc::TryRecvError;
@@ -669,9 +676,15 @@ fn run_serve<T: Transport>(
             }
             Some(BrainEvent::Label(l)) => emit(json!({"ev": "label", "label": l.label, "detail": l.detail})),
             Some(BrainEvent::Say(s)) => emit(json!({"ev": "say", "text": s.text})),
-            Some(BrainEvent::ConfirmRequest(r)) => emit(
-                json!({"ev": "confirm", "confirm_id": r.confirm_id, "summary": r.summary, "countdown_s": r.countdown_s}),
-            ),
+            Some(BrainEvent::UserWatch(w)) => emit(json!({"ev": "watch", "on": c.watching(), "task": w.task})),
+            Some(BrainEvent::ConfirmRequest(r)) => {
+                let mut e = json!({"ev": "confirm", "confirm_id": r.confirm_id, "summary": r.summary, "countdown_s": r.countdown_s});
+                if let Some((_, jpeg, at)) = c.target_picture.take().filter(|(id, ..)| *id == r.confirm_id) {
+                    e["picture"] = jpeg.into();
+                    e["at"] = json!(at);
+                }
+                emit(e);
+            }
             Some(BrainEvent::LiveActivity(a)) => {
                 if a.interrupted == Some(true) {
                     c.voice_out.clear();

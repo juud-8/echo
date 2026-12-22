@@ -1762,3 +1762,166 @@ fn off_target_window_hints_stay_gated_to_exact_windows_background_post_failures(
     assert_eq!(r[0]["error"], "no_target_app");
     assert!(c.refusal_hints().next().is_none());
 }
+
+// ------------------------------------------------ Echo: a picture of what a question is about
+fn asked_about(c: &mut Client<MemTransport>, brain: &mut Brain, at: Value, seq: u32) -> Option<[f64; 2]> {
+    let mut ask = json!({"confirm_id": "k", "summary": "click 640 400 (button \"Send\")", "countdown_s": 60});
+    if !at.is_null() {
+        ask["at"] = at;
+        ask["seq"] = seq.into();
+    }
+    brain.say("confirm.request", ask);
+    c.pump(T).unwrap();
+    c.target_picture.take().map(|(id, jpeg, at)| {
+        assert!(id == "k" && jpeg.starts_with("/9j/"));
+        at
+    })
+}
+
+#[test]
+fn a_question_about_a_place_comes_with_its_picture() {
+    use freefall_client_core::safety::ConfirmAnswer::Denied;
+    let (mut c, mut brain, h) = drive_session();
+    let confirmer = fakes::FakeConfirmer::default();
+    *confirmer.script.borrow_mut() = vec![Some(Denied); 9];
+    c.set_confirmer(Box::new(confirmer));
+    h.crops.set(true);
+    assert_eq!(asked_about(&mut c, &mut brain, json!([640, 400]), 1), None); // only for the bridge
+    c.show_targets = true;
+    let near = |got: Option<[f64; 2]>, want: [f64; 2]| {
+        let got = got.expect("a picture");
+        assert!((got[0] - want[0]).abs() < 0.01 && (got[1] - want[1]).abs() < 0.01, "{got:?}");
+    };
+    near(asked_about(&mut c, &mut brain, json!([640, 400]), 1), [0.5, 0.5]);
+    // At the edge the picture stays on the screen, and the mark is where the button is.
+    near(asked_about(&mut c, &mut brain, json!([0, 799]), 1), [0.0, 1.0]);
+    assert_eq!(asked_about(&mut c, &mut brain, json!([1280, 5]), 1), None); // not on it
+    assert_eq!(asked_about(&mut c, &mut brain, json!([5, 5]), 9), None); // a frame nobody knows
+    assert_eq!(asked_about(&mut c, &mut brain, Value::Null, 1), None); // no place: "press enter"
+    h.crops.set(false);
+    assert_eq!(asked_about(&mut c, &mut brain, json!([640, 400]), 1), None); // the screen moved on
+}
+
+/// Echo: a watcher that tells what the test put in it.
+struct FakeWatcher(
+    std::rc::Rc<std::cell::RefCell<Vec<UserDid>>>,
+    std::rc::Rc<std::cell::Cell<bool>>,
+);
+
+impl freefall_client_core::backend::Watcher for FakeWatcher {
+    fn set(&mut self, on: bool) {
+        self.1.set(on);
+    }
+    fn drain(&mut self) -> Vec<UserDid> {
+        self.0.borrow_mut().drain(..).collect()
+    }
+}
+
+#[test]
+fn while_echo_watches_the_user_their_clicks_are_told_and_do_not_stop_it() {
+    let did = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let on = std::rc::Rc::new(std::cell::Cell::new(false));
+    let click = || UserDid {
+        did: "click".into(),
+        role: Some("button".into()),
+        title: Some("New".into()),
+        program: Some("notepad".into()),
+        ..Default::default()
+    };
+    let (backends, _handles) = fakes::backends(None);
+    let (ours, theirs) = mem_pair();
+    let mut brain = Brain(theirs);
+    let mut cfg = ClientConfig::new("t");
+    cfg.scope = CaptureScope::FullScreen { display: 1 };
+    cfg.mode = Mode::Drive;
+    cfg.drive_consent = true;
+    let mut c = Client::new(cfg, ours, backends);
+    c.set_watcher(Box::new(FakeWatcher(did.clone(), on.clone())));
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    c.start(Duration::from_secs(1)).unwrap();
+    let (kind, create) = brain.next();
+    assert_eq!(kind, "session.create");
+    assert!(create["capabilities"].as_array().unwrap().contains(&json!("user.watch")));
+
+    // Off: nothing is read or told, and a click while Echo thinks takes over as ever.
+    did.borrow_mut().push(click());
+    c.poll_user().unwrap();
+    assert_eq!(did.borrow().len(), 1);
+    did.borrow_mut().clear();
+
+    brain.say("user.watch", json!({"on": true, "task": "make an invoice"}));
+    brain.say("computer.label.updated", json!({"label": "Thinking"}));
+    c.pump(T).unwrap();
+    c.pump(T).unwrap();
+    assert!(on.get() && c.watching());
+    did.borrow_mut().push(click());
+    c.poll_user().unwrap();
+    let (kind, told) = brain.next();
+    assert_eq!(kind, "user.did");
+    assert_eq!(
+        told,
+        json!({"did": "click", "role": "button", "title": "New", "program": "notepad"})
+    );
+    assert_eq!(c.on_user_event(CLICK).unwrap(), Decision::Ignore, "the user is meant to click");
+
+    // Off again: the next click while it thinks is a takeover.
+    brain.say("user.watch", json!({"on": false}));
+    c.pump(T).unwrap();
+    assert!(!on.get() && !c.watching());
+    assert_eq!(c.on_user_event(CLICK).unwrap(), Decision::Interrupt);
+}
+
+#[test]
+fn echo_brings_an_app_forward_only_while_it_has_the_mouse() {
+    for (mode, private, want) in [(Mode::Drive, false, 1), (Mode::DryRun, false, 0), (Mode::Drive, true, 0)] {
+        let (backends, handles) = fakes::backends(Some(APP));
+        let (ours, theirs) = mem_pair();
+        let mut brain = Brain(theirs);
+        let mut cfg = ClientConfig::new("t");
+        if private {
+            cfg.scope = CaptureScope::Private {
+                display: 1,
+                binding: APP,
+                name: "Notes".into(),
+            };
+        }
+        cfg.mode = mode;
+        cfg.drive_consent = true;
+        let mut c = Client::new(cfg, ours, backends);
+        brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+        c.start(Duration::from_secs(1)).unwrap();
+        let (_, create) = brain.next();
+        assert_eq!(
+            create["capabilities"].as_array().unwrap().contains(&json!("window.front")),
+            want == 1
+        );
+        brain.say("window.front", json!({"app": "Notepad"}));
+        c.pump(T).unwrap();
+        assert_eq!(handles.opened.borrow().len(), want, "{mode:?} private={private}");
+    }
+}
+
+#[test]
+fn echo_never_watches_when_only_one_app_is_shared() {
+    let on = std::rc::Rc::new(std::cell::Cell::new(false));
+    let (backends, _handles) = fakes::backends(Some(APP));
+    let (ours, theirs) = mem_pair();
+    let mut brain = Brain(theirs);
+    let mut cfg = ClientConfig::new("t");
+    cfg.scope = CaptureScope::Private {
+        display: 1,
+        binding: APP,
+        name: "Notes".into(),
+    };
+    cfg.mode = Mode::Drive;
+    cfg.drive_consent = true;
+    let mut c = Client::new(cfg, ours, backends);
+    c.set_watcher(Box::new(FakeWatcher(Default::default(), on.clone())));
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    c.start(Duration::from_secs(1)).unwrap();
+    let (_, create) = brain.next();
+    assert!(!create["capabilities"].as_array().unwrap().contains(&json!("user.watch")));
+    brain.say("user.watch", json!({"on": true}));
+    c.pump(T).unwrap();
+    assert!(!on.get() && !c.watching());
+}

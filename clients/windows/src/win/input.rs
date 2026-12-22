@@ -558,6 +558,15 @@ impl Input for WinInput {
         true
     }
 
+    /// Echo: `window.front` (win::open).
+    fn front(&mut self, app: &str) -> bool {
+        super::open::front(app)
+    }
+
+    fn can_front(&self) -> bool {
+        true
+    }
+
     /// Echo: the system pointer, for client.state.
     fn pointer(&self) -> Option<(f64, f64)> {
         let mut p = POINT::default();

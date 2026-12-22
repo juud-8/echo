@@ -183,6 +183,9 @@ pub struct Client<T: Transport> {
     /// brain messages and before every command, so takeover and Esc twice
     /// fire while a batch runs.
     monitor: Option<UserMonitor>,
+    /// Echo: names what the user clicks while `watching` (`user.watch`).
+    watcher: Option<Box<dyn crate::backend::Watcher>>,
+    watching: bool,
     /// Echo: shows confirmations to the user (None: `cfg.confirm` answers).
     confirmer: Option<Box<dyn Confirmer>>,
     /// Echo: the on-screen companion (None: nothing drawn).
@@ -191,6 +194,10 @@ pub struct Client<T: Transport> {
     pending: Vec<(String, Box<dyn PendingConfirm>)>,
     /// Successful pointer posts for --serve, drained after each pump.
     pub action_points: Option<Vec<Value>>,
+    /// Echo: on: a question about a point on the screen comes with a picture of it.
+    pub show_targets: bool,
+    /// The newest one: which question, a JPEG in base64, and the point in it (0 to 1).
+    pub target_picture: Option<(String, String, [f64; 2])>,
     /// Echo: confirmations settled so far: (confirm_id, approved, by), by is
     /// "pc", "timeout", "phone" or "stop" (for the Echo bridge's confirm.resolved).
     pub confirms: Vec<(String, bool, String)>,
@@ -252,10 +259,14 @@ impl<T: Transport> Client<T> {
             finished: Vec::new(),
             stopped: false,
             monitor: None,
+            watcher: None,
+            watching: false,
             confirmer: None,
             overlay: None,
             pending: Vec::new(),
             action_points: None,
+            show_targets: false,
+            target_picture: None,
             confirms: Vec::new(),
             log: Vec::new(),
             said: Vec::new(),
@@ -329,6 +340,12 @@ impl<T: Transport> Client<T> {
             capabilities.push(ev::CROP_QUERY.into());
         }
         capabilities.push("settled".to_string());
+        if self.can_watch() {
+            capabilities.push(ev::USER_WATCH.into());
+        }
+        if self.can_front() {
+            capabilities.push(ev::WINDOW_FRONT.into());
+        }
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
         if self.cfg.platform.as_deref() == Some("windows")
@@ -620,6 +637,38 @@ impl<T: Transport> Client<T> {
         Ok(true)
     }
 
+    /// Echo: what a question is about, cut from the newest frame the brain has: 320 x 180
+    /// screen pixels (more on a bigger screen) around the point. None when the frame no
+    /// longer shows what is there, or the user may not be asked about it here.
+    fn picture_of(&mut self, r: &freefall_protocol::ConfirmRequest) -> Option<(String, String, [f64; 2])> {
+        let ([x, y], seq) = (r.at?, r.seq?);
+        if !self.show_targets || self.guard.tripped().is_some() {
+            return None;
+        }
+        let of = |seq: u32| self.frames.iter().find(|(s, ..)| *s == seq).map(|(_, m, _)| *m);
+        let m = of(seq)?;
+        if of(self.seq)? != m || x >= m.frame[0] || y >= m.frame[1] {
+            return None;
+        }
+        let zoom = (m.region[3] / 1080.0).clamp(1.0, 3.0);
+        let side = |at: u32, want: f64, shown: f64, frame: u32| {
+            let len = ((want * zoom * frame as f64 / shown).round() as u32).clamp(1, frame);
+            (at.saturating_sub(len / 2).min(frame - len), len)
+        };
+        let (left, w) = side(x, 320.0, m.region[2], m.frame[0]);
+        let (top, h) = side(y, 180.0, m.region[3], m.frame[1]);
+        let part = self.b.capture.crop(self.cfg.scope.display(), self.seq, [left, top, w, h])?;
+        if part.jpeg.len() > 1 << 20 || !self.guard.allow(self.cfg.scope.binding(), self.b.probe.as_ref()) {
+            return None;
+        }
+        let place = |at: u32, start: u32, len: u32| (at as f64 + 0.5 - start as f64) / len as f64;
+        Some((
+            r.confirm_id.clone(),
+            data_encoding::BASE64.encode(&part.jpeg),
+            [place(x, left, w), place(y, top, h)],
+        ))
+    }
+
     fn send_table(&mut self, target: TargetBinding, seq: u32, region: [f64; 4], size: [u32; 2]) -> Result<(), String> {
         let tree = self.b.ax.tree(target, region, size)?;
         let (elements, truncated) = privacy::element_table(&tree, target, size);
@@ -750,6 +799,8 @@ impl<T: Transport> Client<T> {
             BrainEvent::ConfirmRequest(r) if self.confirmer.is_some() && !self.stopped => {
                 // Echo: ask the user on screen; the reply goes out from
                 // poll_confirms once they answer (or the countdown ends).
+                // First the picture: the question's own window may cover the place.
+                self.target_picture = self.picture_of(r);
                 let wait = safety::confirm_wait(r.countdown_s, safety::CONFIRM_LIMIT_S);
                 let asked = self.confirmer.as_mut().map(|c| c.ask(&r.summary, wait));
                 match asked {
@@ -843,7 +894,17 @@ impl<T: Transport> Client<T> {
                 }
                 self.live_work = false;
                 self.awaiting_pause = false;
+                if !s.on {
+                    self.watch(false);
+                }
                 self.live = Some(s.clone());
+            }
+            BrainEvent::UserWatch(w) => self.watch(w.on),
+            // The next client.state says what is in front now. Not while the user has the PC.
+            BrainEvent::WindowFront(w) => {
+                if self.can_front() && !self.stopped && !self.awaiting_pause {
+                    self.b.input.front(&w.app);
+                }
             }
             BrainEvent::LiveTranscript(t) if t.role == brain::Speaker::Agent && t.is_final == Some(true) => {
                 if let Some(o) = self.overlay.as_mut() {
@@ -1284,6 +1345,40 @@ impl<T: Transport> Client<T> {
         self.monitor = Some(monitor);
     }
 
+    /// Echo: names what the user clicks while the brain guides or watches them.
+    pub fn set_watcher(&mut self, watcher: Box<dyn crate::backend::Watcher>) {
+        self.watcher = Some(watcher);
+    }
+
+    /// Only where the whole screen is shared: what the user does in an app
+    /// that is not shared is never told.
+    fn can_watch(&self) -> bool {
+        self.watcher.is_some()
+            && matches!(self.cfg.scope, CaptureScope::FullScreen { .. })
+            && matches!(self.cfg.mode, Mode::Drive | Mode::Guide)
+    }
+
+    /// As `open`: only Drive brings a window forward, and only where the whole screen is shared.
+    fn can_front(&self) -> bool {
+        self.cfg.mode == Mode::Drive
+            && matches!(self.cfg.scope, CaptureScope::FullScreen { .. })
+            && self.b.input.can_front()
+    }
+
+    fn watch(&mut self, on: bool) {
+        let on = on && self.can_watch() && !self.stopped;
+        if on != self.watching
+            && let Some(w) = self.watcher.as_mut()
+        {
+            self.watching = on;
+            w.set(on);
+        }
+    }
+
+    pub fn watching(&self) -> bool {
+        self.watching
+    }
+
     /// Echo: show confirmations on screen instead of answering by policy.
     pub fn set_confirmer(&mut self, confirmer: Box<dyn Confirmer>) {
         self.confirmer = Some(confirmer);
@@ -1362,6 +1457,11 @@ impl<T: Transport> Client<T> {
     /// Feed everything the user did since the last poll to the session.
     /// Returns the strongest decision (KillAll over Interrupt over Ignore).
     pub fn poll_user(&mut self) -> Result<Decision, String> {
+        if self.watching {
+            for did in self.watcher.as_mut().map(|w| w.drain()).unwrap_or_default() {
+                self.send(ev::USER_DID, &did)?;
+            }
+        }
         let events = match self.monitor.as_mut() {
             Some(m) => m(),
             None => return Ok(Decision::Ignore),
@@ -1514,6 +1614,8 @@ impl<T: Transport> Client<T> {
     /// flight, the agent is deciding or holds input, and not in background or
     /// guide mode (the user keeps working elsewhere there). Esc twice applies
     /// in every mode. Both let go of whatever the agent holds.
+    /// Echo: while it guides or watches the user, their own clicks are the
+    /// point: they stop Echo only when it has a command of its own to run.
     pub fn on_user_event(&mut self, e: UserEvent) -> Result<Decision, String> {
         if e.tag != safety::EVENT_TAG
             && matches!(e.kind, safety::UserEventKind::KeyDown { escape: true })
@@ -1529,7 +1631,7 @@ impl<T: Transport> Client<T> {
             return Ok(Decision::Ignore);
         }
         // Let the user reach and answer a confirmation dialog.
-        let deciding = (self.thinking || self.live_work) && self.pending.is_empty();
+        let deciding = (self.thinking || self.live_work) && self.pending.is_empty() && !self.watching;
         let busy = interrupts && (deciding || !self.queue.is_empty() || !self.b.input.held().is_empty());
         let d = self.arbiter.observe(e, busy);
         let scope = match d {
@@ -1542,6 +1644,7 @@ impl<T: Transport> Client<T> {
             }
             Decision::KillAll => {
                 self.stopped = true;
+                self.watch(false);
                 if let Some(o) = self.overlay.as_mut() {
                     o.finish(false);
                 }

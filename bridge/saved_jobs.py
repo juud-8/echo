@@ -1,8 +1,10 @@
 """Runs the saved jobs that are due (freefall/jobs.py keeps them).
 
-A job waits while the PC is in use, and it is a missed run, reported and not
-made up for, when it could not start within a quarter of an hour. It is an
-ordinary request to the brain, so everything that asks first still asks.
+A job that needs only files or connected tools runs at its time, in the
+background, next to whatever is going on (quiet_jobs.py). Any other is an
+ordinary request to the brain: it takes the mouse, so it waits while the PC is
+in use, and it is a missed run, reported and not made up for, when it could
+not start within a quarter of an hour. Everything that asks first still asks.
 """
 
 from __future__ import annotations
@@ -12,7 +14,8 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Callable
+import uuid
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from freefall_service import BRAIN_SRC
@@ -20,12 +23,15 @@ from freefall_service import BRAIN_SRC
 if str(BRAIN_SRC) not in sys.path:
     sys.path.append(str(BRAIN_SRC))
 
-from freefall import jobs  # noqa: E402
+import quiet_jobs  # noqa: E402
+from connected_tools import FOLDER as TOOLS  # noqa: E402
+from freefall import connected, jobs  # noqa: E402
 
 FOLDER = Path.home() / ".freefall" / "jobs"
 LATE = 15 * 60  # seconds a job may wait for its turn
 AWAY = int(os.environ.get("ECHO_JOBS_AWAY", "60"))  # seconds without mouse or keyboard before Echo takes them
 OFF = "the PC was off or asleep, or Echo wasn't running"
+AT_ONCE = 3  # jobs in the background at the same time
 log = logging.getLogger("bridge")
 
 
@@ -71,8 +77,14 @@ class _Caller:
 
 
 class SavedJobs:
-    def __init__(self, hub, folder: Path = FOLDER, busy_with: Callable[[], str] = in_use, now: Callable[[], float] = time.time):
+    def __init__(self, hub, folder: Path = FOLDER, busy_with: Callable[[], str] = in_use, now: Callable[[], float] = time.time,
+                 worker: Callable[..., Awaitable[tuple[str, str]]] = quiet_jobs.work, tools: Path = TOOLS):
         self.hub, self.folder, self.busy_with, self.now = hub, folder, busy_with, now
+        self.worker, self.tools = worker, tools
+        self.quiet: dict[str, asyncio.Task] = {}  # job id: it runs in the background
+        self.doing: dict[str, str] = {}
+        self.asks: dict[str, tuple[dict, float, asyncio.Future, str]] = {}  # job id: the card, until when, the answer, the question
+        self.slots = asyncio.Semaphore(AT_ONCE)
         self.waiting: dict[str, tuple[float, str]] = {}  # job id: when it was due, what it waits for
         self.running: str | None = None
         self.untold: list[tuple[jobs.Job, float, str]] = []  # missed runs nobody has heard of yet
@@ -103,6 +115,13 @@ class SavedJobs:
             if len(gone) == len(times):
                 continue
             at = times[-1]
+            if job.id in self.quiet:
+                continue
+            if self._quiet(job):  # it takes nothing from anybody: right now
+                self.waiting.pop(job.id, None)
+                self._start_quiet(job, at)
+                changed = True
+                continue
             why = self._not_now()
             if not why:
                 self.waiting.pop(job.id, None)
@@ -119,6 +138,126 @@ class SavedJobs:
             await self.hub.panel_changed("jobs")
         await self.tell()
 
+    # --- in the background --------------------------------------------------------
+    def _mark(self) -> str:
+        return jobs.mark(self._tools())
+
+    def _tools(self) -> list[str]:
+        return [f"{s.name}.{t['name']}" for s in connected.every(self.tools) if s.on for t in s.tools]
+
+    def _quiet(self, job: jobs.Job) -> bool:
+        """Can it do without the screen, as far as we know?"""
+        known = getattr(self.hub, "skills", None)
+        if known is not None and known.store.taught(job.text):
+            return False  # the user showed Echo how: with the mouse, step by step
+        if os.environ.get("ECHO_JOBS_QUIET", "1") == "0" or not jobs.quiet(job.text, True):
+            return False
+        tools = self._tools()
+        return jobs.quiet(job.text, bool(tools)) and job.screen != jobs.mark(tools) and not self.hub.key_missing()
+
+    def _start_quiet(self, job: jobs.Job, due: float | None = None) -> None:
+        before = {k: getattr(job, k) for k in ("seen", "last", "ok", "result", "missed", "why")}
+        self._began(job, due)
+        log.info("saved job %s starts in the background", job.id)
+        self.quiet[job.id] = asyncio.create_task(self._quietly(job.id, job.text, due, before), name=f"job-{job.id}")
+
+    async def _quietly(self, job_id: str, text: str, due: float | None, before: dict) -> None:
+        began, run_id, told = time.time(), uuid.uuid4().hex[:10], not due
+        mark = self._mark()
+
+        async def doing(what: str) -> None:
+            nonlocal told
+            self.doing[job_id] = what
+            if not told:
+                told = True
+                await self.hub.broadcast({"type": "note", "text": f"Doing your {jobs.clock(due)} job in the background: “{_short(text)}”. Go on with what you're doing."})
+            await self.hub.panel_changed("jobs")
+
+        async def ask(question: str, seconds: float) -> bool:
+            return await self._ask(job_id, text, question, seconds)
+
+        try:
+            async with self.slots:
+                state, said = await self.worker(text, run_id, ask, doing)
+        except asyncio.CancelledError:
+            state, said = "failed", "Stopped."
+        except Exception:  # noqa: BLE001
+            log.exception("saved job %s", job_id)
+            state, said = "failed", "It could not run in the background."
+        self.quiet.pop(job_id, None)
+        self.doing.pop(job_id, None)
+        log.info("saved job %s in the background: %s", job_id, state)
+        job = self.get(job_id)
+        if state == "screen":
+            if job is not None:
+                for k, v in before.items():
+                    setattr(job, k, v)
+                job.screen = mark  # known from now on: no second look at it
+                jobs.save(job, self.folder)
+                if not due:  # they tapped Run now; one that is due has its turn in the next tick
+                    if self.hub.busy or self.hub.live_working or self.running:
+                        await self.hub.broadcast({"type": "note", "text": f"“{_short(text)}” needs the screen, and I'm still working on something. "
+                                                  "Try again when I'm done."})
+                    else:
+                        await self.run(job)
+        else:
+            ok = state == "done"
+            if job is not None:
+                job.ok, job.result = ok, jobs.clean(said)
+                jobs.save(job, self.folder)
+            self.hub.activity.add(text, "schedule", ok, said, job=run_id, began=began)
+            await self.hub.broadcast({"type": "note", "text": f"“{_short(text)}”: {said}" if ok else f"“{_short(text)}” didn't work: {said}"})
+            await self.hub.panel_changed("activity")
+        await self.hub.panel_changed("jobs")
+
+    def stop_quiet(self) -> bool:
+        """Esc twice, or Stop with nothing else running."""
+        for task in self.quiet.values():
+            task.cancel()
+        return bool(self.quiet)
+
+    # A question from the background: a card on the phone, two buttons in the Saved jobs tab.
+    async def _ask(self, job_id: str, text: str, question: str, seconds: float) -> bool:
+        key, answer = uuid.uuid4().hex[:12], asyncio.get_running_loop().create_future()
+        msg = {"type": "confirm.request", "id": f"job-{job_id}", "confirm_id": key, "summary": f"{question} (For your saved job “{_short(text)}”.)"}
+        free = self.hub.open_question() is None
+        self.asks[job_id] = (msg, time.monotonic() + seconds, answer, question)
+        if free:
+            await self.hub.broadcast_phones({**msg, "countdown_s": round(seconds)})
+        await self.hub.broadcast_local({"type": "note", "text": f"Your saved job “{_short(text)}” needs your yes or no. Open Saved jobs in my menu."})
+        await self.hub.panel_changed("jobs")
+        yes, by = False, "stop"
+        try:
+            yes, by = await asyncio.wait_for(answer, seconds)
+        except TimeoutError:
+            by = "timeout"
+        finally:
+            del self.asks[job_id]
+            await self.hub.broadcast_phones({"type": "confirm.resolved", "id": msg["id"], "confirm_id": key, "approved": yes, "by": by})
+            await self.ask_again()
+        await self.hub.panel_changed("jobs")
+        return yes
+
+    def question(self) -> dict | None:
+        """The first one still open, for a phone that connects."""
+        for msg, until, *_ in self.asks.values():
+            if (left := until - time.monotonic()) > 0:
+                return {**msg, "countdown_s": round(left)}
+        return None
+
+    async def ask_again(self) -> None:
+        """Another question was answered: now there is room for ours."""
+        if (msg := self.hub.open_question()) is not None and str(msg.get("id", "")).startswith("job-"):
+            await self.hub.broadcast_phones(msg)
+
+    def answer(self, key: str, yes: bool, by: str) -> bool:
+        for msg, _, fut, _ in self.asks.values():
+            if msg["confirm_id"] == key and not fut.done():
+                fut.set_result((yes, by))
+                return True
+        return False
+
+    # --- on the screen ------------------------------------------------------------
     def _not_now(self) -> str:
         hub = self.hub
         if hub.busy or hub.live_working or getattr(hub, "paused", False) or self.running:
@@ -157,12 +296,15 @@ class SavedJobs:
                                   "You can run it now in Saved jobs."})
         await self.hub.panel_changed("activity")
 
-    async def run(self, job: jobs.Job, due: float | None = None) -> None:
-        """Start it like a typed request. `due`: the schedule started it, not a tap."""
+    def _began(self, job: jobs.Job, due: float | None) -> None:
         now = self.now()
         job.seen = max(job.seen, now) if due else job.seen
         job.last, job.ok, job.result, job.missed, job.why = now, None, "", 0.0, ""
         jobs.save(job, self.folder)
+
+    async def run(self, job: jobs.Job, due: float | None = None) -> None:
+        """Start it like a typed request. `due`: the schedule started it, not a tap."""
+        self._began(job, due)
         self.running = job.id
         caller = _Caller()
         log.info("saved job %s starts", job.id)
@@ -204,7 +346,12 @@ class SavedJobs:
             when = jobs.upper(f"{jobs.days_text(job.days)} at {jobs.clock(job.at)}") if job.at else "When you tap Run now"
             coming = jobs.next_run(job, now)
             about, tone = "", ""
-            if job.id == self.running:
+            asks = self.asks.get(job.id)
+            if asks:
+                about, tone = asks[3], "wait"
+            elif job.id in self.quiet:
+                about, tone = f"In the background: {self.doing.get(job.id, 'Thinking…')}", "wait"
+            elif job.id == self.running:
                 about, tone = "Running now", "wait"
             elif wait:
                 about, tone = f"Due at {jobs.clock(wait[0])}, waiting: {_present(wait[1])}", "wait"
@@ -219,16 +366,26 @@ class SavedJobs:
             def button(label: str, kind: str, _id: str = job.id, **more) -> dict:
                 return {"label": label, **({"sure": more.pop("sure")} if "sure" in more else {}), "send": {"type": kind, "id": _id, **more}}
 
-            buttons = [] if job.id == self.running else [button("Start now" if wait else "Run now", "job.run")]
-            if wait:
+            if asks:
+                buttons = [button("Allow", "job.answer", confirm_id=asks[0]["confirm_id"], approved=True),
+                           button("Don't allow", "job.answer", confirm_id=asks[0]["confirm_id"], approved=False)]
+            elif job.id in self.quiet:
+                buttons = [button("Stop", "job.stop")]
+            else:
+                buttons = [] if job.id == self.running else [button("Start now" if wait else "Run now", "job.run")]
+            if job.id in self.quiet:
+                pass
+            elif wait:
                 buttons.append(button("Skip", "job.skip"))
             elif job.at:
                 buttons.append(button("Pause" if job.on else "Turn on", "job.on", on=not job.on))
             buttons.append(button("Remove", "job.remove", sure="Remove it?"))
-            rows.append({"text": job.text, "sub": when, "about": about, "tone": tone, "buttons": buttons})
+            row = {"text": job.text, "sub": when, "about": about, "tone": tone, "buttons": buttons}
+            rows.insert(0 if asks else len(rows), row)  # what waits for an answer is on top
         return {"head": "Saved jobs", "rows": rows,
                 "note": "Say or type it like: every weekday at 8, open my mail and calendar. "
-                        "A job waits while you use the PC, and Echo tells you when it missed one.",
+                        "One that only needs your files or connected tools runs in the background. "
+                        "Any other waits while you use the PC, and Echo tells you when it missed one.",
                 "empty": "None yet. You can also save something you already asked, from Activity."}
 
     async def handle(self, c, kind: str, msg: dict) -> bool:
@@ -242,18 +399,28 @@ class SavedJobs:
             else:
                 job, problem = jobs.add(row["text"], (), "", self.folder)
             await c.send({"type": "note", "text": problem or f"Saved “{_short(job.text)}”. It is under Saved jobs."})
-        elif kind in ("job.run", "job.skip", "job.on", "job.remove"):
+        elif kind == "job.answer":
+            if not self.answer(str(msg.get("confirm_id", "")), msg.get("approved") is True, "pc" if c.local else "phone"):
+                await c.send({"type": "note", "text": "That question is closed."})
+        elif kind in ("job.run", "job.skip", "job.on", "job.remove", "job.stop"):
             job = self.get(str(msg.get("id", "")))
             if job is None:
                 await c.send({"type": "note", "text": "That job is gone."})
+            elif kind == "job.stop":
+                if task := self.quiet.get(job.id):
+                    task.cancel()
             elif kind == "job.run":
-                if self.hub.busy or self.hub.live_working or self.running:
+                quiet = self._quiet(job)
+                if job.id in self.quiet or not quiet and (self.hub.busy or self.hub.live_working or self.running):
                     await c.send({"type": "note", "text": "I'm still working on something. Try again when I'm done."})
                     return True
                 waited = self.waiting.pop(job.id, None)
                 if waited:
                     await self.skip(job)
-                await self.run(job)
+                if quiet:
+                    self._start_quiet(job)
+                else:
+                    await self.run(job)
             elif kind == "job.skip":
                 await self.skip(job)
             elif kind == "job.on":
@@ -261,6 +428,8 @@ class SavedJobs:
                 jobs.save(job, self.folder)
             else:
                 self.waiting.pop(job.id, None)
+                if task := self.quiet.get(job.id):
+                    task.cancel()
                 jobs.remove(job.id, self.folder)
         else:
             return False

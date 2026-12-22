@@ -103,6 +103,8 @@ def record(spec: str, usd: float | None, **tokens: Any) -> None:
         return
     now = time.time()
     row = {"t": round(now, 3), "model": spec, "usd": None if usd is None else round(usd, 7), **tokens}
+    if job := os.environ.get("ECHO_SPENDING_JOB", ""):  # a job in the background (background.py)
+        row["job"] = job
     try:
         d.mkdir(parents=True, exist_ok=True)
         with open(_file(d, now), "a", encoding="utf-8") as f:
@@ -111,8 +113,9 @@ def record(spec: str, usd: float | None, **tokens: Any) -> None:
         pass
 
 
-def spent(since: float | None = None, until: float | None = None, d: Path | None = None) -> tuple[float, int, int]:
-    """(dollars, calls, calls without a known price) in that time; today when not given."""
+def spent(since: float | None = None, until: float | None = None, d: Path | None = None, job: str | None = None) -> tuple[float, int, int]:
+    """(dollars, calls, calls without a known price) in that time; today when not given.
+    `job`: only what this background job cost, or with "" only what ran on the screen."""
     d = d or folder()
     until = time.time() if until is None else until
     days = {_file(d, until), _file(d, until if since is None else since)} if d else set()
@@ -126,6 +129,8 @@ def spent(since: float | None = None, until: float | None = None, d: Path | None
             try:
                 row = json.loads(ln)
                 if (since is not None and row["t"] < since) or row["t"] > until + 1:
+                    continue
+                if job is not None and row.get("job", "") != job:
                     continue
                 calls += 1
                 unknown += row["usd"] is None

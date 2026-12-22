@@ -376,6 +376,44 @@ def test_orders_are_not_kept_as_notes(monkeypatch, tmp_path):
     assert facts == ["XPS 13: $999"]
 
 
+def test_a_question_about_a_click_says_where_it_is(monkeypatch):
+    """The driver cuts a picture of the button out of that frame, for the phone."""
+    from types import SimpleNamespace
+
+    from brain_host import as_brain_host
+    from freefall.commands import parse_line
+    from freefall.config import Config
+    from freefall.decide.fake import FakeDecider
+    from freefall.server.dispatch import WireGate
+    from freefall.server.session import Session
+
+    as_brain_host(monkeypatch, "windows")
+
+    async def go():
+        s = Session(Config(decider="fake"))
+        try:
+            s.mode, s.platform, s.cmd_id = "drive", "windows", "c_test"
+            sent = []
+
+            async def request(key, kind, timeout, **data):
+                sent.append({k: data[k] for k in ("at", "seq") if k in data})
+                return False
+
+            s.request = request
+            monkeypatch.setattr(s.ring, "newest", lambda: SimpleNamespace(seq=7, meta={}))
+            g = WireGate(s, FakeDecider({"risk": 0}))
+            verdict = SimpleNamespace(reason="sends it", backend="test", risk=1.0)
+            for line in ("click 173 167", "press enter", "drag 1 2 30 40"):
+                await g.ask(parse_line(line, width=640, height=360), verdict)
+            monkeypatch.setattr(s.ring, "newest", lambda: None)
+            assert await g.ask(parse_line("click 173 167", width=640, height=360), verdict) is False
+            return sent
+        finally:
+            s.tasks.close()
+
+    assert asyncio.run(go()) == [{"at": [173, 167], "seq": 7}, {}, {}, {}]
+
+
 if __name__ == "__main__" and "--write" in sys.argv:
     FIXTURE.write_text(json.dumps(cases(), indent=1, ensure_ascii=True) + "\n", encoding="utf-8", newline="\n")
     TABLES.write_text(tables(), encoding="utf-8", newline="\n")

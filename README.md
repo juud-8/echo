@@ -30,7 +30,7 @@ Echo runs on the PC; your iPhone is the remote. You see the PC's screen, type or
 2. Start Echo, then run `.\phone.ps1` in the Echo folder and scan the QR code with the iPhone camera.
 3. In Safari, tap **Share**, then **Add to Home Screen**.
 
-When Echo needs an answer, the page says so with an amber card, a short sound and the time left, also if the phone was away for a moment. **Undo the last edit** appears after Echo changed something inside an app. **More** opens the activity list and your saved jobs. Keep the page open: Echo can't notify a closed one.
+When Echo needs an answer, the page says so with an amber card, a short sound and the time left, also if the phone was away for a moment. Before a click, the card shows a small picture of the button, with a cross where Echo will press. **Undo the last edit** appears after Echo changed something inside an app. **More** opens the activity list and your saved jobs. Keep the page open: Echo can't notify a closed one.
 
 The PC must be on, unlocked and running Echo. The page is reachable only from your own Tailscale network, and only with the pairing key in the code. Anyone who has both can control the PC, so don't share the code. `.\phone.ps1 --off` stops sharing. For a new key, delete `bridge\token.txt` and restart Echo.
 
@@ -42,7 +42,19 @@ Right-click the cloud and open **Activity and cost**, or tap **Activity** on the
 
 Say or type when and what: "Every weekday at 8, open my mail and calendar." Echo repeats what it understood and does it at that time. Days, weekdays, weekends and names of days work, with one time per job. Open **Saved jobs** from the cloud's menu or the phone to run, pause or remove one, or tap **Save** on something in the activity list to keep it for a tap.
 
-A job never takes the mouse while you use the PC: it waits until the mouse and keyboard have been still for a minute, and everything that asks first still asks. If it can't start within 15 minutes, or the PC was off, asleep or locked, Echo skips that run and tells you. The PC must be on and Echo running.
+A job that only works with your files or connected tools ("every day at 6, move my screenshots to Pictures") runs at its time in the background, up to three at once, while you go on working. A job that needs the screen never takes the mouse while you use the PC: it waits until the mouse and keyboard have been still for a minute. Everything that asks first still asks, on the PC and on the phone. If a job can't start within 15 minutes, or the PC was off, asleep or locked, Echo skips that run and tells you. The PC must be on and Echo running.
+
+### Learn how to do it yourself
+
+Say or type "Show me how to ..." or "Walk me through ...". Echo outlines the control you need, with an arrow and a short note, and never clicks. When you have done the step it looks again and shows the next one. Press Esc twice to stop. Each step is a look at the screen by your AI provider, so it costs about as much as doing the task.
+
+### Skills: watch me once
+
+Say or type "Watch me" and a name: "Watch me add to the list." Do the task once, the way you always do, then say "Done watching." From then on the name is enough: "Add to the list: honey." What you typed becomes a gap that you fill in after the colon, with commas between more than one.
+
+Open **Skills** from the cloud's menu (**Activity**, then **Skills**) or on the phone to run, schedule or forget one. Echo's own shortcuts, for requests that worked before, are there too. A skill needs no planning, so it is quick. A short check at the end can still cost a fraction of a cent.
+
+Echo keeps the names of the buttons and fields you used, never what you typed, and nothing at all when a password was involved. It stays on your PC (`%USERPROFILE%\.freefall\workflows.json`). A task that types into a document works only in that document: with another one in front, Echo says so and types nothing. It works in apps whose buttons have names in Windows. If Echo can't find something again, it tells you instead of saving a skill that would fail.
 
 ### Connected tools
 

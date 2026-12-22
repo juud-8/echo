@@ -7,6 +7,7 @@ file of its own, so the two never write the same one.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -37,6 +38,7 @@ class Job:
     result: str = ""
     missed: float = 0.0  # the last run that did not happen, and why
     why: str = ""
+    screen: str = ""  # the planner said this needs the screen, with these connected tools on (`mark`)
 
 
 # --- the files ----------------------------------------------------------------
@@ -75,6 +77,26 @@ def remove(job_id: str, d: Path) -> bool:
     was = path.exists()
     path.unlink(missing_ok=True)
     return was
+
+
+# --- without the screen -----------------------------------------------------------
+# Words for an app, a page or something to look at: such a job always waits for the PC to be free.
+_SCREEN = re.compile(
+    r"\b(?:open|opens|launch|start|restart|click|press|type|scroll|play|pause|mute|unmute|volume|close|quit|minimi[sz]e|maximi[sz]e"
+    r"|switch|turn|show|display|screen|screenshot of|browser|chrome|edge|firefox|websites?|web ?pages?|tabs?|windows?|install|update|log ?in|sign ?in"
+    r"|look up|search the web|google|recycle bin)\b|https?:|\bwww\.", re.I)
+_FILES = re.compile(r"\b(?:files?|folders?|desktop|documents|downloads|pictures|photos|screenshots|music|videos|copy|move|rename|sort|tidy|back ?up|blender)\b", re.I)
+
+
+def quiet(text: str, tools: bool) -> bool:
+    """Might this be done with files and connected tools alone? The planner has the last word
+    (background.py): it says when a part needs the screen, before it does anything."""
+    return not _SCREEN.search(text) and (tools or _FILES.search(text) is not None)
+
+
+def mark(tools: list[str]) -> str:
+    """Which connected tools are on, in short: with another one a job may do without the screen."""
+    return hashlib.sha1("\n".join(sorted(tools)).encode()).hexdigest()[:10]
 
 
 # --- when -----------------------------------------------------------------------

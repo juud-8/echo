@@ -52,7 +52,7 @@ robocopy (Join-Path $pubRoot "src") (Join-Path $stage "freefall-src\src") /E /XD
 if ($LASTEXITCODE -ge 8) { throw "robocopy freefall-src failed ($LASTEXITCODE)" }
 
 Write-Host "4/6 Staging scrubbed bridge + relocatable paths..."
-foreach ($f in @("bridge.py", "first_run.py", "updater.py", "VERSION", "WHATSNEW.txt", "freefall_service.py", "killswitch.py", "local_model.py", "phone_link.py", "panel.py", "saved_jobs.py", "connected_tools.py", "phone_web.py", "screen.py", "tray.py", "echo.ico", "PROTOCOL-NOTES.md")) {
+foreach ($f in @("bridge.py", "first_run.py", "updater.py", "VERSION", "WHATSNEW.txt", "freefall_service.py", "killswitch.py", "local_model.py", "phone_link.py", "panel.py", "saved_jobs.py", "quiet_jobs.py", "skills.py", "connected_tools.py", "phone_web.py", "screen.py", "tray.py", "echo.ico", "PROTOCOL-NOTES.md")) {
   Copy-Item (Join-Path $pubRoot "bridge\$f") (Join-Path $stage "bridge\$f") -Force
 }
 Copy-Item (Join-Path $pubRoot "bridge\phone") (Join-Path $stage "bridge\phone") -Recurse -Force

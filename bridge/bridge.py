@@ -30,6 +30,7 @@ import panel
 import phone_web
 import connected_tools
 import saved_jobs
+import skills
 from freefall_service import FreefallService
 from killswitch import EscTwice
 from local_model import LocalModel
@@ -324,6 +325,8 @@ class Hub:
         self.activity = panel.activity.Activity(panel.FOLDER)
         self.jobs = saved_jobs.SavedJobs(self)
         self.tools = connected_tools.Tools(self)
+        self.skills = skills.Skills(self)
+        self.watching = ""  # the task the user is showing Echo ("watch me ...")
         self._last_task_text: str = ""
         self._last_sent: tuple[str, list[str], float] = ("", [], -1e9)
         self.on_status = lambda: None  # the tray icon refreshes itself here
@@ -371,7 +374,7 @@ class Hub:
     def open_question(self) -> dict | None:
         left = self.asking_until - time.monotonic()
         if self.asking is None or left <= 0:
-            return None
+            return self.jobs.question()
         return {**self.asking, "countdown_s": round(left)} if "countdown_s" in self.asking else self.asking
 
     # --- the activity list --------------------------------------------------
@@ -439,7 +442,7 @@ class Hub:
             if ev.get("ev") in ("say", "transcript") and not ev.get("text"):
                 return
         kind, tid = ev.get("ev"), self.task_id
-        history(str(kind), task=tid, **{k: v for k, v in ev.items() if k != "ev"})
+        history(str(kind), task=tid, **{k: v for k, v in ev.items() if k not in ("ev", "picture", "task")})  # no pictures of the screen on disk
         if (kind == "label" and ev.get("label") == "Paused") or kind == "stopped" or (
                 kind == "task" and ev.get("state") in ("done", "stopped", "failed")):
             restore_cursor()  # you took over, or Echo stopped: never leave your cursor hidden
@@ -534,13 +537,17 @@ class Hub:
             wait = ev.get("countdown_s")
             if isinstance(wait, (int, float)) and wait > 0:
                 msg["countdown_s"] = round(wait)
+            await self.broadcast_local(msg)
+            if isinstance(ev.get("picture"), str) and isinstance(ev.get("at"), list):  # the button it is about
+                msg = {**msg, "picture": ev["picture"], "at": ev["at"]}
             self.keep_question(msg, msg.get("countdown_s", 3600))
-            await self.broadcast(msg)
+            await self.broadcast_phones(msg)
         elif kind == "confirm.resolved":
             if self.asking is not None and self.asking.get("confirm_id") == ev.get("confirm_id"):
                 self.asking = None
             await self.broadcast({"type": "confirm.resolved", "id": tid, "confirm_id": ev.get("confirm_id"),
                                   "approved": bool(ev.get("approved")), "by": ev.get("by", "pc")})
+            await self.jobs.ask_again()
         elif kind == "voice_out":
             if self.live_phone is not None:
                 try:
@@ -550,9 +557,15 @@ class Hub:
         elif kind == "interrupted":
             if self.live_phone is not None:
                 await self.live_phone.send({"type": "live.interrupted"})
+        elif kind == "watch":
+            self.watching = str(ev.get("task") or "")[:80] if ev.get("on") else ""
+            await self.panel_changed("skills")
         elif kind == "live":
             if not ev.get("on"):
                 self.live_phone = None
+                if self.watching:
+                    self.watching = ""
+                    await self.panel_changed("skills")
             quiet = self.ff is not None and self.ff.quiet
             if quiet and ev.get("on"):  # only for a typed request: the bar's Live stays off
                 return
@@ -604,6 +617,7 @@ class Hub:
                 self.keep_question(ask_msg, 180)
                 await self.broadcast(ask_msg)
         elif kind == "stopped":
+            self.jobs.stop_quiet()  # Esc twice stops everything
             self.last_say, self.asking = "", None
             await self.log_end(False)
             if tid:
@@ -696,7 +710,7 @@ class Hub:
 
         async def off() -> None:
             await asyncio.sleep(seconds)
-            while self.live_working or getattr(self, "paused", False):
+            while self.live_working or getattr(self, "paused", False) or getattr(self, "watching", ""):
                 await asyncio.sleep(2.0)
             if self.ff.quiet:
                 await self.ff.send({"op": "live", "on": False})
@@ -762,6 +776,10 @@ class Hub:
         for c in list(self.clients):
             await c.send(msg)
 
+    async def broadcast_phones(self, msg: dict) -> None:
+        for c in [c for c in self.clients if not c.local]:
+            await c.send(msg)
+
     # --- confirmations --------------------------------------------------
     async def confirm(self, task_id: str, summary: str) -> bool:
         if not self.clients:
@@ -779,6 +797,8 @@ class Hub:
             self.pending.pop(cid, None)
 
     def reply(self, cid: str, approved: bool) -> bool:
+        if self.jobs.answer(cid, approved, "phone"):
+            return True
         if self.ff is not None:
             # The client answers or says it was already settled (first answer wins).
             asyncio.get_running_loop().create_task(
@@ -816,6 +836,11 @@ class Hub:
                     await hub.broadcast_local(msg)
 
             asyncio.create_task(self.update(_Bar()))
+
+    def key_missing(self) -> bool:
+        """The chosen planner needs an API key that is not there yet."""
+        fr, need = getattr(self, "first_run", None), PLANNER_KEYS.get(current_model(), ("", ""))[0]
+        return bool(fr is not None and need and need not in fr.saved_names())
 
     async def start_task(self, c: Client, msg: dict) -> None:
         text = str(msg.get("text", "")).strip()
@@ -933,7 +958,7 @@ class Hub:
     def stop_task(self, reason: str) -> bool:
         if self.ff is not None:
             if not self.busy and not getattr(self, "paused", False) and not self.live_working:
-                return False
+                return self.jobs.stop_quiet()  # nothing on the screen: then it is meant for these
             self.paused = False
             self._cancel_pause_expiry()
             log.info("Stopping task %s (%s)", self.task_id, reason)
@@ -955,6 +980,7 @@ class Hub:
         """Esc twice on the PC (hook thread)."""
         if self.loop:
             self.loop.call_soon_threadsafe(self.stop_task, "Esc twice on the PC")
+            self.loop.call_soon_threadsafe(self.jobs.stop_quiet)
 
     # --- screen stream ----------------------------------------------------
     async def stream(self, c: Client) -> None:
@@ -1021,7 +1047,10 @@ class Hub:
                     if self.ff is not None:
                         await c.send(self.status())
                         if (question := self.open_question()) is not None:
-                            await c.send(question)
+                            if not c.local:
+                                await c.send(question)
+                            elif not str(question.get("id", "")).startswith("job-"):  # those are in Saved jobs on the PC
+                                await c.send({k: v for k, v in question.items() if k not in ("picture", "at")})
                     if c.local and not getattr(self, "_announced", False):
                         self._announced = True
                         asyncio.create_task(self.announce_update(c))

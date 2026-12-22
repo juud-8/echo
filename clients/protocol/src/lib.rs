@@ -42,6 +42,8 @@ pub mod ev {
     pub const ANSWER_INSERT: &str = "answer.insert";
     /// Optional feedback from drawing clients.
     pub const DRAW_EVENT: &str = "draw.event";
+    /// Echo: what the user did while Echo guides or watches (`UserDid`).
+    pub const USER_DID: &str = "user.did";
     // brain -> client
     pub const SESSION_CREATED: &str = "session.created";
     pub const LABEL_UPDATED: &str = "computer.label.updated";
@@ -62,9 +64,12 @@ pub mod ev {
     pub const LIVE_ACTIVITY: &str = "live.activity";
     pub const CROP_QUERY: &str = "capture.crop";
     pub const AX_QUERY: &str = "ax.query";
+    /// Echo: tell the brain what the user does (`user.did`), until it is off.
+    pub const USER_WATCH: &str = "user.watch";
+    pub const WINDOW_FRONT: &str = "window.front";
 }
 
-pub const CLIENT_TO_BRAIN: [&str; 23] = [
+pub const CLIENT_TO_BRAIN: [&str; 24] = [
     ev::SESSION_CREATE,
     ev::INPUT_TEXT_APPEND,
     ev::INPUT_AUDIO_END,
@@ -88,8 +93,9 @@ pub const CLIENT_TO_BRAIN: [&str; 23] = [
     ev::ROUTINES_SET,
     ev::ANSWER_INSERT,
     ev::DRAW_EVENT,
+    ev::USER_DID,
 ];
-pub const BRAIN_TO_CLIENT: [&str; 17] = [
+pub const BRAIN_TO_CLIENT: [&str; 19] = [
     ev::SESSION_CREATED,
     ev::LABEL_UPDATED,
     ev::COMMANDS,
@@ -107,6 +113,8 @@ pub const BRAIN_TO_CLIENT: [&str; 17] = [
     ev::LIVE_ACTIVITY,
     ev::CROP_QUERY,
     ev::AX_QUERY,
+    ev::USER_WATCH,
+    ev::WINDOW_FRONT,
 ];
 
 /// Capabilities this skeleton implements. `live` and `voice.out` come later.
@@ -437,6 +445,11 @@ pub struct ConfirmRequest {
     pub cmd_id: Option<String>,
     pub summary: String,
     pub countdown_s: f64,
+    /// Echo: the point it is about, in pixels of frame `seq`, for a picture next to the question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<[u32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seq: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -484,6 +497,46 @@ pub struct TaskUpdated {
     pub notes: Option<Value>,
 }
 
+/// Echo: `window.front`: bring a window of this running app to the front. It starts nothing.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct WindowFront {
+    pub app: String,
+}
+
+/// Echo: `user.watch`: on while Echo guides the user or watches them do a task.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct UserWatch {
+    pub on: bool,
+    /// What is being watched, for the status the user sees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+}
+
+/// Echo: `user.did`: one thing the user did. A click names the control, never
+/// a place; `typed` says that something was typed, never what; a password
+/// field has no name.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct UserDid {
+    /// "click", "keys" or "typed".
+    pub did: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub right: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub double: bool,
+    /// The shortcut or named key ("ctrl+s", "enter"); "?" when it has no name here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secure: bool,
+    /// The program it happened in ("notepad").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+}
+
 /// A decoded brain event. Events this skeleton does not act on stay `Other`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BrainEvent {
@@ -502,6 +555,8 @@ pub enum BrainEvent {
     LiveTranscript(brain::LiveTranscript),
     LiveActivity(brain::LiveActivity),
     InkDraw(Value),
+    UserWatch(UserWatch),
+    WindowFront(WindowFront),
     Other(String),
 }
 
@@ -535,6 +590,8 @@ impl BrainEvent {
             ev::LIVE_STATE => BrainEvent::LiveState(data(&env)?),
             ev::LIVE_TRANSCRIPT => BrainEvent::LiveTranscript(data(&env)?),
             ev::INK_DRAW => BrainEvent::InkDraw(env.data),
+            ev::USER_WATCH => BrainEvent::UserWatch(data(&env)?),
+            ev::WINDOW_FRONT => BrainEvent::WindowFront(data(&env)?),
             ev::LIVE_ACTIVITY => BrainEvent::LiveActivity(data(&env)?),
             other if BRAIN_TO_CLIENT.contains(&other) => BrainEvent::Other(other.to_string()),
             other => return Err(format!("unknown event {other}")),

@@ -171,6 +171,8 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
         target: target.unwrap_or(FAKE_TARGET),
         // The session owns the monitor; the hooks come off when it ends.
         user_events: Box::new(move || monitor.drain()),
+        // Echo: which control the user clicks, only while Echo guides or watches them.
+        watcher: Some(Box::new(win::watch::WinWatcher::default())),
         // Echo: Allow / Deny on screen (dry-run never asks).
         confirmer: Some(Box::new(win::confirm::WinConfirmer)),
         // Echo: the macOS companion (the Drop by the pointer, flying to
@@ -227,6 +229,7 @@ fn real(a: &Args, owner_token: Option<String>, _: impl FnMut(String)) -> Result<
     let _ = RunHooks {
         target: FAKE_TARGET,
         user_events: Box::new(Vec::new),
+        watcher: None,
         confirmer: None,
         overlay: None,
         mic: None,

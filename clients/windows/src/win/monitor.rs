@@ -45,6 +45,29 @@ pub fn user_input_count() -> u64 {
     USER_INPUT.load(Ordering::SeqCst)
 }
 
+/// Echo: where the user's clicks and shortcuts go while Echo guides or watches
+/// them (`win::watch`); None: nothing is looked at.
+static WATCH: Mutex<Option<(hooks::Shortcuts, Sender<hooks::Did>)>> = Mutex::new(None);
+static WATCHING: AtomicBool = AtomicBool::new(false);
+
+pub fn watch(to: Option<Sender<hooks::Did>>) {
+    WATCHING.store(to.is_some(), Ordering::SeqCst);
+    if let Ok(mut w) = WATCH.lock() {
+        *w = to.map(|tx| (hooks::Shortcuts::new(), tx));
+    }
+}
+
+fn tell(extra: usize, what: impl FnOnce(&mut hooks::Shortcuts) -> Option<hooks::Did>) {
+    if WATCHING.load(Ordering::SeqCst)
+        && extra as i64 != EVENT_TAG
+        && let Ok(mut w) = WATCH.lock()
+        && let Some((shortcuts, tx)) = w.as_mut()
+        && let Some(did) = what(shortcuts)
+    {
+        let _ = tx.send(did);
+    }
+}
+
 fn forward(e: Option<UserEvent>) {
     if let Some(e) = &e
         && hooks::counts_as_user_input(e)
@@ -64,6 +87,8 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
         // SAFETY: for HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let k = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         forward(hooks::keyboard(wparam.0 as u32, k.vkCode, k.dwExtraInfo, now()));
+        let down = matches!(wparam.0 as u32, hooks::WM_KEYDOWN | hooks::WM_SYSKEYDOWN);
+        tell(k.dwExtraInfo, |s| s.key(down, k.vkCode));
     }
     // SAFETY: always pass the event on; the monitor never swallows input.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
@@ -80,6 +105,15 @@ unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LR
         });
         if !bump {
             forward(e);
+        }
+        if let right @ (hooks::WM_LBUTTONDOWN | hooks::WM_RBUTTONDOWN) = wparam.0 as u32 {
+            tell(m.dwExtraInfo, |_| {
+                Some(hooks::Did::Click {
+                    at: (m.pt.x, m.pt.y),
+                    right: right == hooks::WM_RBUTTONDOWN,
+                    ms: m.time,
+                })
+            });
         }
     }
     // SAFETY: as above.

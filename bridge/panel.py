@@ -75,13 +75,14 @@ def activity_tab(log: activity.Activity, now: float | None = None) -> dict:
             "buttons": [{"label": "Clear the list", "sure": "Clear it all?", "send": {"type": "activity.clear"}}] if rows else []}
 
 
-TABS = {"activity": "Activity", "jobs": "Saved jobs", "tools": "Tools"}
+TABS = {"activity": "Activity", "jobs": "Saved jobs", "skills": "Skills", "tools": "Tools"}
 
 
 def message(hub, tab: str, local: bool = True) -> dict:
     tab = tab if tab in TABS else "activity"
     tabs = [{"id": k, "label": v} for k, v in TABS.items()]
-    shown = hub.jobs.tab() if tab == "jobs" else hub.tools.tab(local) if tab == "tools" else activity_tab(hub.activity)
+    shown = (hub.jobs.tab() if tab == "jobs" else hub.skills.tab(local) if tab == "skills"
+             else hub.tools.tab(local) if tab == "tools" else activity_tab(hub.activity))
     return {"type": "panel", "tab": tab, "tabs": tabs, **shown}
 
 
@@ -100,5 +101,5 @@ async def handle(hub, c, kind: str, msg: dict) -> bool:
         spending.set_limit(float(usd), hub.activity.folder)
         await hub.panel_changed("activity")
     else:
-        return await hub.jobs.handle(c, kind, msg) or await hub.tools.handle(c, kind, msg)
+        return await hub.jobs.handle(c, kind, msg) or await hub.skills.handle(c, kind, msg) or await hub.tools.handle(c, kind, msg)
     return True

@@ -289,7 +289,7 @@ fn draw(data: &Value, h: f32, scroll: f32, hover: Option<Hot>, sure: Option<Hot>
     if !options.is_empty() {
         let t = paint::text(str_of(&data["chips"], "label"), 12.5 * k, 500, tw, false)?;
         pen.text(&t, x0, y + (28.0 * k - t.height) / 2.0, pen.solid(white(0.70)));
-        let left = x0 + t.width + 12.0 * k;
+        let left = if t.width > 0.0 { x0 + t.width + 12.0 * k } else { x0 };
         let mut x = left;
         for (i, c) in options.iter().enumerate() {
             let w = pill_w(str_of(c, "label"), k)?;

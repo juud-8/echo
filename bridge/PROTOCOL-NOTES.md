@@ -114,3 +114,18 @@ Header clients are unchanged. `GET /pair-check` with the Bearer header answers 2
 - `live.undo` works with Live off too: Echo opens a short session for it. The answer comes as `live.transcript` / `task.done`
   ("I pressed undo in Notepad."), or as a `note` that says why not, for example because somebody used the PC since then.
   This replaces "requires `status.live`" and "no acknowledgement" above.
+
+## Pictures, background jobs, skills (2026-12-22)
+
+- `confirm.request` can have `picture` (a JPEG in base64 of 320 x 180 screen points around the place Echo will press, so twice as many pixels on a 4K screen) and `at` (`[x, y]`, where that place is
+  in the picture, 0 to 1). Only for clicks, only when the driver has a picture, never written to a log or to the history.
+- The question of a job that runs in the background is an ordinary `confirm.request`; the Saved jobs tab has its buttons too.
+- Panel tab `"skills"`. Its buttons send `task.start` (Run, Done, Cancel), `skill.when {id}`, `skill.schedule {id, at}` (`at`: the number of the choice, -1 for no time) and `skill.forget {id}`.
+
+Between the brain and the driver:
+
+- `user.watch {on, task?}` (capability `user.watch`): from now on the driver tells what the user does. It ends with Live, with Esc twice and with `on: false`.
+- `user.did {did: "click" | "keys" | "typed", role?, title?, keys?, right?, double?, secure?, program?}`: names of controls and shortcuts. There is no field for typed
+  text, and a password field has no title. The brain drops every other field.
+- `window.front {app}` (capability `window.front`, Drive with the whole screen shared): a window of an app that is running comes forward. It starts nothing.
+- `ink.draw` shape `note` takes `box: [x, y, w, h]`: an outline around the control, with the arrow going to its edge.

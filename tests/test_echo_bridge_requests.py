@@ -270,6 +270,18 @@ def test_a_phone_that_comes_back_still_sees_the_question(hub, monkeypatch):
     assert hub.open_question() is None
 
 
+def test_the_phone_sees_the_button_a_question_is_about(hub, monkeypatch):
+    kept, bar, phone = [], Caller(local=True), Caller()
+    monkeypatch.setattr(bridge, "history", lambda kind, **k: kept.append(k))
+    hub.clients = [bar, phone]
+    hears(hub, {"ev": "confirm", "confirm_id": "c1", "summary": 'click 173 167 (button "Send")', "countdown_s": 60.0,
+                "picture": "/9j/4AAQ", "at": [0.5, 0.5]})
+    question = {"type": "confirm.request", "id": None, "confirm_id": "c1", "summary": 'click 173 167 (button "Send")', "countdown_s": 60}
+    assert phone.sent == [question | {"picture": "/9j/4AAQ", "at": [0.5, 0.5]}] and bar.sent == [question]
+    assert hub.open_question()["picture"]  # also for a phone that comes back
+    assert "/9j/" not in str(kept) and kept[0]["summary"]  # what was on the screen is not written to the log
+
+
 def test_stop_closes_the_question(hub, monkeypatch):
     hears(hub, {"ev": "confirm", "confirm_id": "c1", "summary": "Send the mail?"})
     assert hub.open_question()

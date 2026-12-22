@@ -2,11 +2,11 @@
 //! recorder. They run on any OS and never touch the real screen, pointer or
 //! keyboard, so the whole client is testable on a Mac.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::backend::{Accessibility, AxAction, Backends, Capture, FocusInfo, Frame, Input};
+use crate::backend::{Accessibility, AxAction, Backends, Capture, FocusInfo, Frame, Input, NativeCrop};
 use crate::plan::{Held, PlannedEvent};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
@@ -23,6 +23,8 @@ pub struct FakeCapture {
     pub grabs: Rc<RefCell<u32>>,
     /// Echo: the changed_rect each next grab reports (then None).
     pub changes: Rc<RefCell<std::collections::VecDeque<Vec<i64>>>>,
+    /// Echo: whether a part of the frame can still be cut out (no by default).
+    pub crops: Rc<Cell<bool>>,
 }
 
 impl FakeCapture {
@@ -39,6 +41,7 @@ impl FakeCapture {
             owner: None,
             grabs: Rc::new(RefCell::new(0)),
             changes: Rc::default(),
+            crops: Rc::default(),
         }
     }
 }
@@ -50,6 +53,13 @@ impl Default for FakeCapture {
 }
 
 impl Capture for FakeCapture {
+    fn crop(&self, _display: u32, _seq: u32, rect: [u32; 4]) -> Option<NativeCrop> {
+        self.crops.get().then(|| NativeCrop {
+            jpeg: FIXTURE_JPEG.to_vec(),
+            rect,
+            size: FIXTURE_SIZE,
+        })
+    }
     fn displays(&self) -> Vec<DisplayInfo> {
         vec![self.display.clone()]
     }
@@ -168,6 +178,18 @@ impl Input for FakeInput {
             opened_app: (req.activate && link.is_none()).then(|| req.name.clone()),
         })
     }
+    fn front(&mut self, app: &str) -> bool {
+        self.opened.borrow_mut().push(crate::open::OpenRequest {
+            name: format!("front {app}"),
+            activate: true,
+            target: None,
+            target_name: None,
+        });
+        true
+    }
+    fn can_front(&self) -> bool {
+        true
+    }
     fn can_open(&self) -> bool {
         *self.open_works.borrow()
     }
@@ -215,6 +237,7 @@ impl ProcessProbe for FakeProbe {
 pub struct FakeHandles {
     pub grabs: Rc<RefCell<u32>>,
     pub changes: Rc<RefCell<std::collections::VecDeque<Vec<i64>>>>,
+    pub crops: Rc<Cell<bool>>,
     pub tree: Rc<RefCell<Vec<AxNode>>>,
     pub acted: Rc<RefCell<Vec<(String, AxAction)>>>,
     pub ax_reads: Rc<RefCell<Vec<TargetBinding>>>,
@@ -251,6 +274,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
     let handles = FakeHandles {
         grabs: capture.grabs.clone(),
         changes: capture.changes.clone(),
+        crops: capture.crops.clone(),
         tree: ax.tree.clone(),
         acted: ax.acted.clone(),
         ax_reads: ax.reads.clone(),

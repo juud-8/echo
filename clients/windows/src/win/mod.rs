@@ -14,6 +14,7 @@ pub mod overlay;
 pub mod paint;
 pub mod probe;
 mod speaker;
+pub mod watch;
 
 use freefall_client_core::backend::Backends;
 use freefall_client_core::privacy::TargetBinding;

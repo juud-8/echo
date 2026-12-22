@@ -136,10 +136,155 @@ impl Default for Travel {
     }
 }
 
+/// Echo: what the user did, as far as the hooks can tell. An ordinary key is only
+/// `Typed`: which one it was is dropped right here and goes nowhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Did {
+    Click { at: (i32, i32), right: bool, ms: u32 },
+    Keys(String),
+    Typed,
+}
+
+/// Turns key events into shortcuts ("ctrl+s"), named keys ("enter") or `Typed`.
+#[derive(Debug, Default)]
+pub struct Shortcuts {
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+    win: bool,
+    /// The Windows key went down and nothing else since: on release it opens Start.
+    win_alone: bool,
+}
+
+impl Shortcuts {
+    pub const fn new() -> Self {
+        Shortcuts {
+            ctrl: false,
+            alt: false,
+            shift: false,
+            win: false,
+            win_alone: false,
+        }
+    }
+
+    pub fn key(&mut self, down: bool, vk: u32) -> Option<Did> {
+        match vk {
+            0x10 | 0xA0 | 0xA1 => self.shift = down,
+            0x11 | 0xA2 | 0xA3 => self.ctrl = down,
+            0x12 | 0xA4 | 0xA5 => self.alt = down,
+            0x5B | 0x5C => {
+                let alone = !down && self.win_alone;
+                self.win_alone = down;
+                self.win = down;
+                return alone.then(|| Did::Keys("win".into()));
+            }
+            // Lock, browser, volume and media keys change nothing in the task.
+            0x14 | 0x90 | 0x91 | 0xA6..=0xB7 | 0xFF => return None,
+            _ if !down => return None,
+            _ => {
+                self.win_alone = false;
+                return self.pressed(vk);
+            }
+        }
+        None
+    }
+
+    fn pressed(&self, vk: u32) -> Option<Did> {
+        let named = match vk {
+            0x09 => Some("tab".to_string()),
+            0x0D => Some("enter".into()),
+            0x1B => Some("escape".into()),
+            0x21 => Some("pageup".into()),
+            0x22 => Some("pagedown".into()),
+            0x23 => Some("end".into()),
+            0x24 => Some("home".into()),
+            0x25 => Some("left".into()),
+            0x26 => Some("up".into()),
+            0x27 => Some("right".into()),
+            0x28 => Some("down".into()),
+            0x2E => Some("delete".into()),
+            0x70..=0x7B => Some(format!("f{}", vk - 0x6F)),
+            _ => None,
+        };
+        // Ctrl+Alt is AltGr on many keyboards: it types a character. With the space
+        // bar it is Echo's own hotkey.
+        let altgr = self.ctrl && self.alt;
+        if named.is_none() && altgr {
+            return (vk != 0x20).then_some(Did::Typed);
+        }
+        let name = match (named, self.ctrl || self.alt || self.win) {
+            (Some(n), _) => n,
+            (None, false) => return Some(Did::Typed),
+            (None, true) => match vk {
+                0x08 => "backspace".into(),
+                0x20 => "space".into(),
+                0x30..=0x39 | 0x41..=0x5A => char::from(vk as u8).to_ascii_lowercase().to_string(),
+                0xBB => "plus".into(),
+                0xBC => "comma".into(),
+                0xBD => "minus".into(),
+                0xBE => "period".into(),
+                _ => return Some(Did::Keys("?".into())),
+            },
+        };
+        let mut keys = String::new();
+        for (on, m) in [(self.ctrl, "ctrl+"), (self.alt, "alt+"), (self.shift, "shift+"), (self.win, "win+")] {
+            if on {
+                keys.push_str(m);
+            }
+        }
+        Some(Did::Keys(keys + &name))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::keys::EXTRA_INFO;
+
+    #[test]
+    fn typing_never_says_which_key_it_was() {
+        let mut s = Shortcuts::new();
+        // Every key that puts a character somewhere, with and without Shift or AltGr.
+        let chars: Vec<u32> = (0x30..=0x39).chain(0x41..=0x5A).chain(0x60..=0x6F).chain(0xBA..=0xC0).chain(0xDB..=0xDF).chain([0x08, 0x20, 0xE2, 0xE7]).collect();
+        for &vk in &chars {
+            assert_eq!(s.key(true, vk), Some(Did::Typed), "{vk:#x}");
+            assert_eq!(s.key(false, vk), None);
+        }
+        s.key(true, 0xA0);
+        for &vk in &chars {
+            assert_eq!(s.key(true, vk), Some(Did::Typed), "shift {vk:#x}");
+        }
+        s.key(false, 0xA0);
+        s.key(true, 0xA2);
+        s.key(true, 0xA5);
+        for vk in chars.iter().copied().filter(|vk| *vk != 0x20) {
+            assert_eq!(s.key(true, vk), Some(Did::Typed), "altgr {vk:#x}");
+        }
+        assert_eq!(s.key(true, 0x20), None, "Ctrl+Alt+Space is Echo's own hotkey");
+    }
+
+    #[test]
+    fn shortcuts_and_named_keys_are_told() {
+        let mut s = Shortcuts::new();
+        let keys = |k: &str| Some(Did::Keys(k.into()));
+        assert_eq!(s.key(true, 0x0D), keys("enter"));
+        assert_eq!(s.key(true, 0x73), keys("f4"));
+        s.key(true, 0xA2);
+        assert_eq!(s.key(true, 0x53), keys("ctrl+s"));
+        s.key(true, 0xA0);
+        assert_eq!(s.key(true, 0x53), keys("ctrl+shift+s"));
+        assert_eq!(s.key(true, 0xBA), keys("?"), "no name that is the same on every keyboard");
+        s.key(false, 0xA2);
+        assert_eq!(s.key(true, 0x09), keys("shift+tab"));
+        s.key(false, 0xA0);
+        // The Windows key alone opens Start; with another key it is a shortcut.
+        assert_eq!(s.key(true, 0x5B), None);
+        assert_eq!(s.key(false, 0x5B), keys("win"));
+        s.key(true, 0x5B);
+        assert_eq!(s.key(true, 0x45), keys("win+e"));
+        assert_eq!(s.key(false, 0x5B), None);
+        assert_eq!(s.key(true, 0xAF), None, "volume");
+    }
 
     #[test]
     fn only_a_real_mouse_move_takes_over() {

@@ -431,6 +431,25 @@ fn app_window(name: &str) -> Option<HWND> {
     pick_best_window(|h| shows_app(h, name))
 }
 
+/// Echo: `window.front`: the running app's window comes forward, the one used last when it
+/// has more. Nothing is started, so a task the user showed goes on in their own document.
+pub fn front(name: &str) -> bool {
+    // The windows come from top to bottom. Explorer also owns the desktop and the taskbar.
+    let of_app = |w: &&crate::winlist::RawWindow| {
+        let h = probe::hwnd(w.hwnd);
+        w.visible
+            && !w.cloaked
+            && !w.tool
+            && (w.iconic || w.bounds[2] - w.bounds[0] >= 100 && w.bounds[3] - w.bounds[1] >= 100)
+            && !matches!(probe::class_name(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+            && shows_app(h, name)
+    };
+    let all = probe::raw_windows();
+    let Some(w) = all.iter().filter(of_app).min_by_key(|w| w.iconic) else { return false };
+    force_front(probe::hwnd(w.hwnd));
+    true
+}
+
 /// Bring `h` to the front from a background process: restore it if
 /// minimised, unlock foreground transition, attach both the current
 /// foreground thread and the target thread, then switch and detach.
