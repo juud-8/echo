@@ -35,9 +35,7 @@ FLOOR_MS = 0.5
 # Linear growth doubles the time when the input doubles; quadratic is 4x.
 MAX_RATIO = 3.0
 # Python 3.11 to 3.13 on an M-series Mac: the slowest unit takes about 2.5 ms.
-# Windows PCs vary much more: a 2017 desktop i5-7500 takes 12 to 19 ms there, growing
-# linearly, which is what the pairs in _sweep check on every machine.
-CAP_MS = 40.0 if sys.platform == "win32" else 10.0
+CAP_MS = 10.0
 # The sweep is split so its parts can run side by side.
 PARTS = 4
 # A search this slow at a small size is exponential: fail before larger ones.

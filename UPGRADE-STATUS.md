@@ -69,11 +69,11 @@ Echo's keys. Adding is only possible on the PC, from the clipboard. Not done: si
 | After saved jobs (5.2) | 5,400 + 717 + 16 parity + 4 linear | 0 | 156 |
 | After the phone remote and connected tools (5.3, 5.4) | 5,454 + 717 + 16 parity + 4 linear | 0 | 157 |
 
+The rows from "After the merge" on were counted while the deny-pattern timing test had a looser limit (see Decisions).
 The count is lower than the baseline's because 1.0.4 removed tests; 26 tests that read files the public
 checkout leaves out now skip with a reason.
 
-Rust, 22 December: 372 passed, 7 failed (core 143, driver and its real-window tests 134, gate 53, lines 23, pycompat 8,
-bar 6, protocol 5). Six of the 7 read `protocol/freefall-protocol.v1.json`, which is not public;
+Rust, 22 December: 427 passed, 8 failed. One is the deny-pattern timing test (see Decisions). Six of the others read `protocol/freefall-protocol.v1.json`, which is not public;
 `dialog_elements_match_the_shared_fixture` fails on upstream's own 1.0.4 too. (An earlier version of this file
 called the 50 session tests of the core "bar": the bar had 3 then.)
 
@@ -126,7 +126,10 @@ through to the planner, where the other rules and the existing confirmations sti
   revision is gone (404 for everybody, upstream included). The new pin has the same files, same checksums.
 - **Rust gate:** upstream's public repository lacks `clients/brain/gate/src/agent.rs`, so the Rust gate did not
   compile. It is rewritten from the Python gate; all 13 parity tests pass. No shipped program uses that crate yet.
-- **Deny-pattern timing test:** 40 ms on Windows instead of 10 ms (measured 12 to 19 ms here, growth is linear).
+- **Deny-pattern timing tests: not met on this PC.** The slowest texts take about 10.5 ms in Python (limit 10) and 17 ms
+  in Rust (limit 15); the limits were set on an M-series Mac. The patterns are upstream's, unchanged, and upstream's own
+  1.0.4 takes the same 10.5 ms here. For a while the Python limit was 40 ms on Windows (`8dcf272`). That was wrong, because
+  a gate test must not be changed to make it pass, and it is 10 ms again.
 - **`canary:180m-flash`** (an optional speech model) is also gone from its address and has no matching
   revision. It now says so. `parakeet:v3` is the one Echo uses.
 
