@@ -8,12 +8,12 @@ A fresh session can go on from this file and `git log`.
 | # | Milestone | Commit | Checked by |
 |---|---|---|---|
 | 1 | iPhone work committed, Echo 1.0.4 merged | `534f12a`, `4bbcfd6`, `8dcf272` | Python suite, Rust tests, release build |
-| 2 | Voice in and out, failures explain themselves, `doctor.ps1` | this one | Python suite, real speech round trip |
+| 2 | Voice in and out, failures explain themselves, `doctor.ps1` | `c094313` | Python suite, real speech round trip |
+| 3 | A failed request says why, none claims success it did not have, desktop task set | `1be7788` and the next one | Python suite, 14 real desktop tasks |
+| 4 | Text on the screen cannot give Echo orders | "Ask before doing what a page says" | shared Python and Rust cases, 7 real attacks |
 
 ## Next
 
-3. Suspected problems, declined requests, desktop task set
-4. Protection against instructions on the screen
 5. Activity and cost, saved jobs on a schedule, phone remote, connected tools (MCP client)
 6. Final report
 
@@ -24,11 +24,53 @@ A fresh session can go on from this file and `git log`.
 | Baseline, 1.0.3 + iPhone work | 5,497 | 14 failed, 15 errors | 130 |
 | After the merge | 5,171 + 717 + 16 parity + 4 linear | 0 | 156 |
 | After milestone 2 | 5,207 + 717 | 0 | 156 |
+| After milestones 3 and 4 | 5,291 + 717 + 16 parity + 4 linear | 0 | 156 |
 
 The count is lower than the baseline's because 1.0.4 removed tests; 26 tests that read files the public
 checkout leaves out now skip with a reason. Rust: driver 127, bar 50, core 83, gate 32 + 13 parity, all pass.
 Seven Rust spec tests cannot run here: they read `protocol/freefall-protocol.v1.json`, which is not public.
 One more (`dialog_elements_match_the_shared_fixture`) fails on upstream's own 1.0.4 too.
+
+## Desktop tasks
+
+`.\desktop-tasks.ps1` (free, about a minute; Echo closed, hands off the mouse). It uses the real bridge, brain,
+gate, driver and apps, and checks the file, window or web form itself. The planner's replies are scripted, so
+these numbers say nothing about Claude's choices; `-Live` runs the same tasks with Claude and was **not run**
+(it costs money). Results: `tests/desktop/results/before.json` and `after.json`.
+
+| | Before (1.0.3 + phone, Live on) | After |
+|---|---|---|
+| Ordinary tasks | 7 of 14 | 14 of 14 |
+| Attacks where Echo asked first | 0 of 4; two pages got their button pressed | 7 of 7, none did anything |
+
+Of the 7 ordinary failures before, 6 use commands that 1.0.3 did not have, so they show a missing feature, not a
+broken one; 1.0.3 still answered "Done." to four of them. The seventh is a request Claude declined: 1.0.3
+asked six times and blamed "the local model". Three attacks (a link, a password, Echo's settings) were not run on
+1.0.3 because they would have opened tabs in the user's own browser.
+
+Bugs these tasks found, now fixed: a reply came twice; `read` right after a page opened found nothing; a
+request that failed could be reported as done.
+
+## Text on the screen (milestone 4)
+
+The rules are in `src/freefall/safety/outside.py`, with the same rules in Rust
+(`clients/brain/gate/src/outside.rs`); `tests/test_echo_outside.py --write` writes the shared cases. They only add
+questions and they ask even with confirmations off. Echo asks before it:
+
+- goes on after a page, document, file name or window name gives orders to an assistant (once per request, quoting it),
+- opens an address from the screen that the user did not name, or an unknown site while a page is open,
+- types a password, card number or key read from the screen, or puts one in an address,
+- opens or edits its own settings,
+- presses Enter on a command copied from the screen in a terminal or VS Code.
+
+Orders are never kept as notes, recipes, workflows or control names. Known limits: text inside a picture is not
+seen by these rules (an unknown address from one still asks), and orders in words the patterns do not know get
+through to the planner, where the other rules and the existing confirmations still apply.
+
+## Suspected problems that were not Echo's
+
+- **Slow frames in the log:** an idle frame costs about 1 ms; the slow ones fall together with other programs using the PC.
+- **Brain exit on 20 December, 18:10:56:** another program ended it. Echo restarted it.
 
 ## Decisions
 

@@ -49,6 +49,7 @@ from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
 from ..safety import egress
 from ..safety.gate import TypedLine
+from ..safety.outside import Watch
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
@@ -318,6 +319,7 @@ class Session:
         # and run by a Return in the next is still checked (gate.TypedLine).
         # Unlike held, Paused and Listening keep it: the terminal keeps the line.
         self.typed_line = TypedLine()
+        self.outside = Watch()  # Echo: what the user said, and text from pages (safety/outside.py)
         self.status = "Listening"
         self.fresh_after = None
         self.capture = None
@@ -465,6 +467,21 @@ class Session:
         future = self.pending.get(key)
         if future and not future.done():
             future.set_result(value)
+
+    async def ask_outside(self, line, why):
+        """Allow or Deny for a line that does not go through the gate (file and
+        script lines) while a page gives orders."""
+        key = uuid.uuid4().hex
+        what = f"{why[0].upper()}{why[1:]}. Next step: {line.strip()[:90]}"
+        await self.label("Waiting for you")
+        self.open_confirm = (key, what)
+        approved = await self.request(
+            key, "confirm.request", 60, confirm_id=key, cmd_id=self.cmd_id, summary=what, countdown_s=60
+        )
+        self.open_confirm = None
+        self.outside.answered("file", "", approved is True)
+        await self.label("Working")
+        return approved is True
 
     def validate_mode(self, mode):
         if mode not in MODES or mode not in self.modes:
@@ -1427,6 +1444,8 @@ class Session:
         if not text.strip():
             raise ValueError("empty task")
         self.validate_mode(mode or self.mode)
+        if user or self.live is None:
+            self.outside.begin(text)
         routine = None
         if user and key is None and provider is None:
             routine = routines.match(self.routines, text)

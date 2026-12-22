@@ -20,6 +20,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ..safety.outside import orders
 from ..app_notes import AppStore
 from ..safety.gate import fast_name_ok
 from .skills import program, rank
@@ -77,7 +78,7 @@ def _clean_structural_control(c: dict) -> tuple[str, str] | None:
             break
     if not label or len(label) < 2 or len(label) > 32:
         return None
-    if _NON_GENERIC_LABEL_RE.search(label) or contains_sensitive(label) or not fast_name_ok(label):
+    if _NON_GENERIC_LABEL_RE.search(label) or contains_sensitive(label) or not fast_name_ok(label) or orders(label):
         return None
     return role, label
 

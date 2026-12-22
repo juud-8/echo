@@ -11,6 +11,9 @@
 pub mod agent;
 pub mod deny;
 pub mod keys;
+pub mod outside;
+#[rustfmt::skip]
+mod outside_tables;
 #[rustfmt::skip]
 pub mod pypatterns;
 pub mod rules;

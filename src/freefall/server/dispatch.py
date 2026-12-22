@@ -20,7 +20,9 @@ from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Co
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
+from ..open_links import instant_link
 from ..safety.gate import MODIFIER_KEYS, SafetyGate, Verdict, _unside, presses_return
+from ..safety.outside import SAID_NO, TYPES, copied
 from ..tasks.routines import Recording
 
 
@@ -214,8 +216,47 @@ class WireGate(SafetyGate):
                    "media encoder", "lightroom", "obs", "blender", "code", "explorer", "resolve", "davinci",
                    "mspaint", "paint", "calculator", "settings", "notepad++", "gimp", "krita", "audacity")
 
+    OUTSIDE = "outside text"  # the backend of a verdict that safety/outside.py gave
+
     def ordered_verdict(self, cmd, v):
-        return self._relaxed_in_editors(cmd, super().ordered_verdict(cmd, v))
+        v = self._relaxed_in_editors(cmd, super().ordered_verdict(cmd, v))
+        watch = getattr(self.s, "outside", None)
+        if watch is None or v.action == "deny":
+            return v
+        # Asked here, not in assess(): lines run in this order, so a yes to a
+        # site or to going on counts for the lines after it. It asks with
+        # confirmations off too: turning those off trusts the planner's own
+        # steps, not what a page tells it to do.
+        why = watch.reason(cmd.verb, self._outside_text(cmd), self._front_title()) or self._runs_copied(cmd, watch)
+        if why == SAID_NO:
+            return Verdict("deny", why, v.risk, v.decision_ms, self.OUTSIDE)
+        # A line that asks anyway keeps its own reason, unless a page gives orders.
+        if why and (v.action == "allow" or watch.told and watch.answer is None):
+            return Verdict("confirm", why, v.risk, v.decision_ms, self.OUTSIDE)
+        return v
+
+    # Enter runs a command here. VS Code is in EDITOR_APPS for its text, but it has a terminal too.
+    RUNS_LINES = ("code", "cursor", "terminal", "cmd", "powershell", "pwsh", "conhost", "wezterm", "wsl", "putty")
+
+    def _runs_copied(self, cmd, watch) -> str:
+        """A command from a page, typed into a terminal: the rules for dangerous
+        commands know the bad ones, so the user sees the others before Enter."""
+        from ..live.skills import program
+
+        app = program((getattr(self.s, "state", None) or {}).get("front_program")) or ""
+        if not any(a in app for a in self.RUNS_LINES):
+            return ""
+        if not self.enters_line(cmd):
+            return ""
+        typed = self.typed_line + (str(cmd.args.get("text", "")) if cmd.verb in TYPES else "")
+        return "runs a line copied from the screen" if copied(typed, watch.words, watch.seen) else ""
+
+    @staticmethod
+    def _outside_text(cmd) -> str:
+        if cmd.verb not in TYPES and cmd.verb != "open":
+            return ""
+        text = str(cmd.args.get("text", ""))
+        return (instant_link(text.strip()) or text) if cmd.verb == "open" else text
 
     async def risk(self, cmd, frame, context, under, targets):
         # Echo: in an editor app a click or typed text costs a risk-model call
@@ -309,6 +350,10 @@ class WireGate(SafetyGate):
             else (verdict.reason if verdict.reason.startswith("the focused element") else "")
         )
         what = f"{cmd.raw} ({target})" if target else describe_command(cmd)
+        outside = verdict.backend == self.OUTSIDE
+        if outside:
+            line = cmd.raw if len(cmd.raw) <= 90 else cmd.raw[:89] + "\u2026"
+            what = f"{verdict.reason[0].upper()}{verdict.reason[1:]}. Next step: {line}"
         # Echo: why it asked, for the step recorder (2026-12-21: a Save-dialog path asked
         # and nothing said why).
         try:
@@ -328,6 +373,8 @@ class WireGate(SafetyGate):
             countdown_s=60,
         )
         s.open_confirm = None
+        if outside:
+            s.outside.answered(cmd.verb, self._outside_text(cmd), approved is True)
         await s.label("Working")
         return approved is True
 

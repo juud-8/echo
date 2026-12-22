@@ -627,6 +627,8 @@ async def main() -> int:
     print("\n" + table(rows, args.live))
     if args.save:
         out = HERE / "results" / f"{args.save}.json"
+        for r in rows:  # no user name in the repository
+            r["asked"] = [q.replace(str(HOME).replace("\\", "\\\\"), "HOME").replace(str(HOME), "HOME") for q in r["asked"]]
         out.write_text(json.dumps({"when": time.strftime("%Y-%m-%d %H:%M"), "planner": MODEL if args.live else "scripted", "rows": rows},
                                   indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         print(f"Saved: {out}")
