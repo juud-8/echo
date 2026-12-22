@@ -36,6 +36,12 @@ The PC must be on, unlocked and running Echo. The page is reachable only from yo
 
 Right-click the cloud and open **Activity and cost**, or tap **Activity** on the phone. It lists what you asked, the result, how long it took and an estimated cost, and today's total. Set a **daily limit** there and Echo stops using paid models when it is reached, and says so. The list stays on your PC (`%USERPROFILE%\.freefall\activity`), leaves out passwords, keys and card numbers, and **Clear the list** deletes it. Costs are estimates from list prices; your provider's bill is the real number.
 
+### Saved jobs
+
+Say or type when and what: "Every weekday at 8, open my mail and calendar." Echo repeats what it understood and does it at that time. Days, weekdays, weekends and names of days work, with one time per job. Open **Saved jobs** from the cloud's menu or the phone to run, pause or remove one, or tap **Save** on something in the activity list to keep it for a tap.
+
+A job never takes the mouse while you use the PC: it waits until the mouse and keyboard have been still for a minute, and everything that asks first still asks. If it can't start within 15 minutes, or the PC was off, asleep or locked, Echo skips that run and tells you. The PC must be on and Echo running.
+
 ### If something doesn't work
 
 Run `.\doctor.ps1` in the Echo folder. It checks the microphone, voice, model, keys, ports and phone link, and says what to do about each problem.
@@ -140,7 +146,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-`.\desktop-tasks.ps1` runs 21 real tasks on your desktop and checks the files, windows and web forms they leave behind (free, about a minute; close Echo and leave the mouse alone). Add `-Live` to let Claude plan them, which costs a few cents.
+`.\desktop-tasks.ps1` runs 22 real tasks on your desktop and checks the files, windows and web forms they leave behind (free, about two minutes; close Echo and leave the mouse alone). Add `-Live` to let Claude plan them, which costs a few cents.
 
 ### 2. Rust Windows Client & Companion Bar
 ```powershell

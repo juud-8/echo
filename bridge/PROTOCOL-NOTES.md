@@ -94,3 +94,13 @@ can't set an Authorization header on a WebSocket, so the page offers the subprot
 `echo.v1` and `bearer.<token>`; the bridge selects `echo.v1` and never echoes the token.
 Header clients are unchanged. `GET /pair-check` with the Bearer header answers 200 or 401.
 `phone_link.py` puts `tailscale serve` (HTTPS, tailnet only) in front of :8791, never :8792.
+
+## Panel: activity and saved jobs (2026-12-22)
+
+`hello.features` has `panel`. The bridge describes a tab once and both the bar and the phone page draw it.
+
+- Send `{"type":"panel.get","tab":"activity"}` (or `"jobs"`). Answer: `{"type":"panel","tab","tabs":[{id,label}],"head","note","alert","chips","rows":[{text,sub,about,tone,buttons}],"empty","buttons"}`.
+- A button is `{label, send, sure?, on?}`: send its `send` object as it is. With `sure`, show that text and wait for a second tap.
+- `{"type":"panel.changed","tab"}` goes to everybody when a tab changed; ask again if it is open.
+- Messages the buttons send: `limit.set {usd}`, `activity.clear`, `job.run`, `job.skip`, `job.on {on}`, `job.remove` (each with `id`), `job.save {t}`.
+- A typed or spoken schedule ("every weekday at 8, ...") is answered with `task.done` and a text that starts with "Saved."; nothing runs then.

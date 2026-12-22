@@ -14,9 +14,11 @@ A fresh session can go on from this file and `git log`.
 
 | 5.1 | Activity and cost: list, estimates, daily limit, in the bar and on the phone | "Show what Echo did and what it cost" | 1,444 Python tests, panel drawn and phone page used at 375 px |
 
+| 5.2 | Saved jobs on a schedule: spoken or typed, wait while the PC is in use, missed runs reported | "Do saved jobs at their time" | Python suite, panel drawn, phone page looked at; the real scheduled run (`saved_job`) waits for an idle PC |
+
 ## Next
 
-5. Saved jobs on a schedule, phone remote, connected tools (MCP client)
+5. Phone remote, connected tools (MCP client)
 6. Final report
 
 ## Activity and cost (milestone 5.1)
@@ -26,6 +28,15 @@ A fresh session can go on from this file and `git log`.
 (`panel.rs`) and the phone page draw it. Safety questions are counted but never held back by the limit.
 Prices were read from the providers' pages on 22 December 2026 and are estimates: **not compared with a real bill**.
 
+## Saved jobs (milestone 5.2)
+
+`src/freefall/jobs.py` understands and keeps them (one file per job in `~/.freefall/jobs`); the brain uses it for
+spoken schedules, the bridge for typed ones. Only the user's own words make a job, never the planner.
+`bridge/saved_jobs.py` starts them: a job is an ordinary request, so the gate, the takeover pause and the daily
+limit apply unchanged. It starts when nobody has touched the PC for 60 seconds, the PC is unlocked and nothing is
+on the full screen; after 15 minutes the run is missed and reported. Before Echo's pointer lands on the bar or the
+panel, both let it through (`ECHO_PANEL_CLASS` in `win/input.rs`).
+
 ## Test results on this PC (i5-7500, HD 630)
 
 | When | Passed | Failed | Skipped |
@@ -34,6 +45,7 @@ Prices were read from the providers' pages on 22 December 2026 and are estimates
 | After the merge | 5,171 + 717 + 16 parity + 4 linear | 0 | 156 |
 | After milestone 2 | 5,207 + 717 | 0 | 156 |
 | After milestones 3 and 4 | 5,291 + 717 + 16 parity + 4 linear | 0 | 156 |
+| After saved jobs (5.2) | 5,400 + 717 + 16 parity + 4 linear | 0 | 156 |
 
 The count is lower than the baseline's because 1.0.4 removed tests; 26 tests that read files the public
 checkout leaves out now skip with a reason.

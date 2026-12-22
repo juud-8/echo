@@ -19,18 +19,21 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetMessageExtraInfo, IDC_ARROW, LoadCursorW,
-    PostMessageW, RegisterClassW, SW_SHOW, SetForegroundWindow, SetWindowDisplayAffinity, ShowWindow,
-    WDA_EXCLUDEFROMCAPTURE, WM_APP, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_EXSTYLE, GetCursorPos, GetMessageExtraInfo, GetWindowLongPtrW,
+    IDC_ARROW, KillTimer, LoadCursorW, PostMessageW, RegisterClassW, SW_SHOW, SetForegroundWindow, SetTimer,
+    SetWindowDisplayAffinity, SetWindowLongPtrW, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WM_APP, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
 use crate::bar::{Mood, orb};
 
-pub const CLASS: PCWSTR = w!("EchoPanelWindow");
+pub const CLASS: PCWSTR = freefall_windows::win::input::ECHO_PANEL_CLASS;
 /// To the bar: a message for the bridge is waiting in `take`.
 pub const WM_PANEL: u32 = WM_APP + 0x59;
+const STEP_ASIDE: u32 = freefall_windows::win::input::ECHO_BAR_STEP_ASIDE;
+const T_ASIDE: usize = 1;
 const EVENT_TAG: i64 = freefall_client_core::safety::EVENT_TAG;
 
 static OUT: Mutex<VecDeque<Value>> = Mutex::new(VecDeque::new());
@@ -320,7 +323,9 @@ fn draw(data: &Value, h: f32, scroll: f32, hover: Option<Hot>, sure: Option<Hot>
         let sub = paint::text(str_of(row, "sub"), 12.5 * k, 400, x1 - left, true)?;
         let about = paint::text(str_of(row, "about"), 11.5 * k, 400, x1 - left, false)?;
         let has = |key: &str| !str_of(row, key).is_empty();
-        let rh = text.height
+        // The first line leaves room for the buttons beside it.
+        let first = if own.is_empty() { text.height } else { text.height.max(25.0 * k) };
+        let rh = first
             + if has("sub") { sub.height + 2.0 * k } else { 0.0 }
             + if has("about") { about.height + 3.0 * k } else { 0.0 };
         if y + rh > top && y < bottom {
@@ -332,7 +337,7 @@ fn draw(data: &Value, h: f32, scroll: f32, hover: Option<Hot>, sure: Option<Hot>
             };
             pen.circle(x0 + 5.0 * k, y + 9.0 * k, 3.5 * k, pen.solid(dot));
             pen.text(&text, left, y, pen.solid(white(0.94)));
-            let mut ty = y + text.height;
+            let mut ty = y + first;
             if has("sub") {
                 pen.text(&sub, left, ty + 2.0 * k, pen.solid(white(0.68)));
                 ty += sub.height + 2.0 * k;
@@ -595,6 +600,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let _ = unsafe { ReleaseCapture() };
             } else if let Some(h) = hot_at(x, y) {
                 choose(h);
+            }
+            LRESULT(0)
+        }
+        STEP_ASIDE => {
+            // Echo's pointer will land here: let it through to the app below for a moment.
+            // SAFETY: our own window's style and timer.
+            unsafe {
+                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_TRANSPARENT.0 as isize);
+                SetTimer(Some(hwnd), T_ASIDE, (wparam.0 as u32).clamp(200, 10_000), None);
+            }
+            LRESULT(1)
+        }
+        WM_TIMER => {
+            // SAFETY: as above, put back.
+            unsafe {
+                let _ = KillTimer(Some(hwnd), T_ASIDE);
+                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_TRANSPARENT.0 as isize));
             }
             LRESULT(0)
         }

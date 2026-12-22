@@ -28,6 +28,7 @@ from websockets.http11 import Request, Response
 
 import panel
 import phone_web
+import saved_jobs
 from freefall_service import FreefallService
 from killswitch import EscTwice
 from local_model import LocalModel
@@ -315,6 +316,7 @@ class Hub:
                    if ENGINE == "freefall" else None)
         self.last_say = ""
         self.activity = panel.activity.Activity(panel.FOLDER)
+        self.jobs = saved_jobs.SavedJobs(self)
         self._last_task_text: str = ""
         self._last_sent: tuple[str, list[str], float] = ("", [], -1e9)
         self.on_status = lambda: None  # the tray icon refreshes itself here
@@ -336,13 +338,21 @@ class Hub:
     # --- the activity list --------------------------------------------------
     def log_begin(self, text: str, by: str) -> None:
         now = self.activity.open
-        if now is not None and now["by"] == "voice" and not (self.live_working or self.busy):
-            self.activity.drop()  # talk that Echo did not act on
+        if now is not None:
+            if by == "voice" and (self.live_working or self.busy):
+                return  # an answer, or one more detail, for the request that runs
+            if now["by"] == "voice" and not (self.live_working or self.busy):
+                self.activity.drop()  # talk that Echo did not act on
+            if by != "schedule" and now["text"] != panel.activity.clean(text):
+                self.jobs.finished(False, "You asked for something else.")
         self.activity.begin(text, by)
 
     async def log_end(self, ok: bool, result: str = "") -> None:
-        if self.activity.end(ok, result or ("Done." if ok else "Stopped.")) is not None:
+        result = result or ("Done." if ok else "Stopped.")
+        if self.activity.end(ok, result) is not None:
+            self.jobs.finished(ok, result)
             await self.panel_changed("activity")
+            await self.panel_changed("jobs")
 
     async def panel_changed(self, tab: str) -> None:
         await self.broadcast({"type": "panel.changed", "tab": tab})
@@ -767,6 +777,15 @@ class Hub:
             if sc in ("hide_bar", "show_bar", "stop_live", "update_echo"):
                 await c.send({"type": "task.done", "id": tid, "ok": True, "summary": "Done."})
                 return
+        kept = saved_jobs.jobs.take(text, self.jobs.folder) if getattr(c, "by", "") != "schedule" else None
+        if kept is not None:  # "every weekday at 8, open my mail": for later, not for now
+            self.activity.add(text, "pc" if c.local else "phone", kept.startswith("Saved."), kept)
+            if c.local:
+                await c.send({"type": "note", "text": kept})
+            await c.send({"type": "task.done", "id": tid, "ok": kept.startswith("Saved."), "summary": kept})
+            await self.panel_changed("jobs")
+            await self.panel_changed("activity")
+            return
         fr = getattr(self, "first_run", None)
         need, prov = PLANNER_KEYS.get(current_model(), ("", ""))
         if fr is not None and need and need not in fr.saved_names():
@@ -788,7 +807,7 @@ class Hub:
             await c.send({"type": "note", "text": f"I'm still getting ready ({fr.message()['pct'] or 0}%). Ask me again when I'm done."})
             return
         self._last_task_text = text
-        self.log_begin(text, "pc" if c.local else "phone")
+        self.log_begin(text, getattr(c, "by", "pc" if c.local else "phone"))
         if self.ff is not None and self.ff.live and len(text) <= 4000:
             # Echo: with Live on, typing goes to the same live model as speech
             # (Skydive: one model that watches the screen, typed or spoken).
@@ -1233,6 +1252,7 @@ async def main() -> None:
     hub = Hub(load_token())
     hub.loop = asyncio.get_running_loop()
     hub.update_watch = asyncio.create_task(hub.watch_updates())
+    hub.jobs_watch = asyncio.create_task(hub.jobs.loop())
     quit_event = asyncio.Event()
     hub.quit = quit_event.set
     tray = None

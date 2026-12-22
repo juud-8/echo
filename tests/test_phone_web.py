@@ -32,6 +32,7 @@ def run(check):
     async def go():
         hub = bridge.Hub(TOKEN)
         hub.activity = bridge.panel.activity.Activity(Path(tempfile.mkdtemp()))
+        hub.jobs.folder = Path(tempfile.mkdtemp())
         hub.ff = Mock(live=False, voice=False, recording=False, task_running=False, send=AsyncMock(return_value=True))
         async with serve(hub.handler, "127.0.0.1", 0, process_request=hub.process_request,
                          select_subprotocol=phone_web.select_subprotocol) as server:

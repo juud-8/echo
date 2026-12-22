@@ -74,7 +74,13 @@ class Activity:
             return None
         now = time.time()
         usd, _, unknown = spending.spent(row["t"], now, self.folder)
-        row = {**row, "ok": ok, "result": clean(result), "secs": round(now - row["t"], 1), "usd": round(usd, 6), "unpriced": unknown}
+        return self._keep({**row, "ok": ok, "result": clean(result), "secs": round(now - row["t"], 1), "usd": round(usd, 6), "unpriced": unknown})
+
+    def add(self, text: str, by: str, ok: bool | None, result: str) -> dict:
+        """Something that took no time and no call: a job that was saved, or one that could not run."""
+        return self._keep({"t": time.time(), "by": by, "text": clean(text), "ok": ok, "result": clean(result), "secs": 0, "usd": 0, "unpriced": 0})
+
+    def _keep(self, row: dict) -> dict:
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             with open(self.path, "a", encoding="utf-8") as f:

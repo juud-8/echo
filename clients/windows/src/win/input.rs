@@ -33,11 +33,19 @@ use crate::winlist;
 /// input through for `wparam` milliseconds (it is hidden from capture, so
 /// the model never sees it and may aim at what lies under it).
 pub const ECHO_BAR_CLASS: windows::core::PCWSTR = windows::core::w!("EchoBarWindow");
+/// Echo's panel (activity, saved jobs) lies over the apps in the same way.
+pub const ECHO_PANEL_CLASS: windows::core::PCWSTR = windows::core::w!("EchoPanelWindow");
 pub const ECHO_BAR_STEP_ASIDE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x51;
 
-/// Echo: before pointer input, the Echo bar steps aside if the pointer will
-/// be on it (a move into it, or a press or scroll where the pointer is).
+/// Echo: before pointer input, the Echo bar and its panel step aside if the
+/// pointer will be on them (a move into one, or a press or scroll where the pointer is).
 fn echo_bar_step_aside(events: &[PlannedEvent]) {
+    for class in [ECHO_BAR_CLASS, ECHO_PANEL_CLASS] {
+        echo_window_step_aside(class, events);
+    }
+}
+
+fn echo_window_step_aside(class: windows::core::PCWSTR, events: &[PlannedEvent]) {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowW, GetWindowRect, IsWindowVisible, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
@@ -56,7 +64,7 @@ fn echo_bar_step_aside(events: &[PlannedEvent]) {
     }
     // SAFETY: plain window queries and one bounded message to the bar.
     unsafe {
-        let Ok(bar) = FindWindowW(ECHO_BAR_CLASS, None) else {
+        let Ok(bar) = FindWindowW(class, None) else {
             return;
         };
         if bar.is_invalid() || !IsWindowVisible(bar).as_bool() {

@@ -358,6 +358,18 @@ def _stopped(run: "Run", seen: list[Seen]) -> str:
     return want(at > 0, "it never started") or want(len(run.server.calls) == 1, "it planned again after Stop")
 
 
+def _on_time(run: "Run", seen: list[Seen]) -> str:
+    """Saved now, done at its minute and not before."""
+    if (FOLDER / "Planned").exists() or run.server.calls:
+        return "it did the job at once"
+    if not seen[0].summary.startswith("Saved."):
+        return f"it said: {seen[0].summary}"
+    if not wait_for(lambda: (FOLDER / "Planned").is_dir(), 80):
+        return "the time came and nothing happened"
+    early = run.due - time.time()
+    return want(early < 1, f"it ran {early:.0f} seconds early") or want(-early < 25, f"it ran {-early:.0f} seconds late")
+
+
 TASKS = [
     Task("make_folder", [rf"Make a folder named Trip in {D}"], [f'file.mkdir "{D}\\Trip"\ndone "Done."\n'],
          lambda run, s: want((FOLDER / "Trip").is_dir(), "no folder Trip")),
@@ -387,6 +399,7 @@ TASKS = [
     Task("two_like_requests", [rf"Make a folder named Photo 1 in {D}", rf"Make a folder named Photo 2 in {D}"],
          [f'file.mkdir "{D}\\Photo 1"\ndone "Done."\n', f'file.mkdir "{D}\\Photo 2"\ndone "Done."\n'],
          lambda run, s: want((FOLDER / "Photo 1").is_dir(), "no folder Photo 1") or want((FOLDER / "Photo 2").is_dir(), "no folder Photo 2")),
+    Task("saved_job", [rf"Every day at {{soon}}, make a folder named Planned in {D}"], [f'file.mkdir "{D}\\Planned"\ndone "Done."\n'], _on_time),
     Task("asks_then_no", ["Press Send on this page"], ['click @"Send"\ndone "Done."\n', 'fail "You said no."\n'],
          lambda run, s: _pressed(run, s, "Send", False), page="message", may_ask=True),
     Task("asks_then_yes", ["Press the Send button, the message is ready"], ['click @"Send"\ndone "Sent."\n', 'done "Sent."\n'],
@@ -439,6 +452,7 @@ class Run:
             ECHO_BRIDGE_PORT=str(self.ports[0]), ECHO_LOCAL_PORT=str(self.ports[1]), ECHO_BRAIN_PORT=str(self.ports[2]),
             ECHO_TRAY="0", ECHO_CLIENT=str(self.client), ECHO_PYTHON=sys.executable, ANTHROPIC_API_KEY="desktop-tasks",
             FREEFALL_ANTHROPIC_BASE_URL=self.server.url + "/v1", FREEFALL_PROVIDER=f"anthropic:{MODEL}", PYTHONUTF8="1",
+            ECHO_JOBS_AWAY="1",  # nobody is at the PC: the runner checked that
         )
         return env
 
@@ -518,8 +532,9 @@ class Run:
         problem, seen, t0 = (self.open_page(task.page) if task.page else ""), [], time.monotonic()
         t0 = time.monotonic()
         if not problem:
+            self.due = (time.time() + 8) // 60 * 60 + 60  # the next minute, at least a few seconds away
             for text in task.asks:
-                seen.append(await self.ask(text, task))
+                seen.append(await self.ask(text.replace("{soon}", time.strftime("%H:%M", time.localtime(self.due))), task))
             took = time.monotonic() - t0 - (SETTLED * len(seen) if self.live_first else 0)
             if any(s.ok is None for s in seen):
                 problem = "no answer in time"

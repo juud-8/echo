@@ -15,7 +15,7 @@ from freefall_service import BRAIN_SRC
 if str(BRAIN_SRC) not in sys.path:
     sys.path.append(str(BRAIN_SRC))  # the brain's own modules; these two need the standard library only
 
-from freefall import activity, spending  # noqa: E402
+from freefall import activity, jobs, spending  # noqa: E402
 
 FOLDER = Path.home() / ".freefall" / "activity"
 LIMITS = (0.25, 0.5, 1.0, 2.0, 5.0)
@@ -30,8 +30,7 @@ def money(usd: float) -> str:
 
 def when(t: float, now: float | None = None) -> str:
     now = time.time() if now is None else now
-    at, today = time.localtime(t), time.localtime(now)
-    clock = time.strftime("%H:%M", at)
+    at, today, clock = time.localtime(t), time.localtime(now), jobs.clock(t)
     if at[:3] == today[:3]:
         return clock
     if at[:3] == time.localtime(now - 86400)[:3]:
@@ -54,11 +53,13 @@ def activity_tab(log: activity.Activity, now: float | None = None) -> dict:
     rows = []
     for r in log.rows(60):
         cost = money(r.get("usd", 0)) if r.get("usd") else "cost unknown" if r.get("unpriced") else "no cost"
-        about = [when(r["t"], now), took(float(r.get("secs", 0))), cost]
+        about = [when(r["t"], now), took(float(r.get("secs", 0))), cost] if r.get("secs") else [when(r["t"], now)]
         if r.get("by") in BY:
             about.append(BY[r["by"]])
         rows.append({"text": r["text"], "sub": r.get("result", ""), "about": " · ".join(about),
                      "tone": {True: "ok", False: "bad"}.get(r.get("ok"), "")})
+        if r.get("ok") and r.get("by") != "schedule" and not jobs.parse(r["text"]):
+            rows[-1]["buttons"] = [{"label": "Save", "send": {"type": "job.save", "t": r["t"]}}]
     head = f"Today: about {money(usd)}" + (f" of {money(top)}" if top else "")
     if unknown:
         head += f", and {unknown} call{'s' if unknown > 1 else ''} with no known price"
@@ -74,12 +75,13 @@ def activity_tab(log: activity.Activity, now: float | None = None) -> dict:
             "buttons": [{"label": "Clear the list", "sure": "Clear it all?", "send": {"type": "activity.clear"}}] if rows else []}
 
 
-TABS = {"activity": "Activity"}
+TABS = {"activity": "Activity", "jobs": "Saved jobs"}
 
 
 def message(hub, tab: str) -> dict:
     tab = tab if tab in TABS else "activity"
-    return {"type": "panel", "tab": tab, "tabs": [{"id": k, "label": v} for k, v in TABS.items()], **activity_tab(hub.activity)}
+    tabs = [{"id": k, "label": v} for k, v in TABS.items()]
+    return {"type": "panel", "tab": tab, "tabs": tabs, **(hub.jobs.tab() if tab == "jobs" else activity_tab(hub.activity))}
 
 
 async def handle(hub, c, kind: str, msg: dict) -> bool:
@@ -97,5 +99,5 @@ async def handle(hub, c, kind: str, msg: dict) -> bool:
         spending.set_limit(float(usd), hub.activity.folder)
         await hub.panel_changed("activity")
     else:
-        return False
+        return await hub.jobs.handle(c, kind, msg)
     return True

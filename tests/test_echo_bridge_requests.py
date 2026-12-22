@@ -34,6 +34,7 @@ def hub(monkeypatch, tmp_path):
     h._live_idle = None
     h.last_say = ""
     h.activity = bridge.panel.activity.Activity(tmp_path / "activity")
+    h.jobs = bridge.saved_jobs.SavedJobs(h, tmp_path / "jobs", busy_with=lambda: "")
     h.local_model = SimpleNamespace(start=lambda *a: None)
 
     class Brain:
@@ -209,3 +210,40 @@ def test_the_installer_takes_every_file_the_bridge_needs():
     imported = {line.split()[1] for p in root.glob("*.py") if not p.stem.startswith("test_")
                 for line in p.read_text(encoding="utf-8").splitlines() if line.strip().startswith(("import ", "from "))} & ours
     assert {f"{m}.py" for m in imported} <= {w.strip('",)( ') for w in copied.split()}
+
+
+# ---------------------------------------------------------------- saved jobs (2026-12-22)
+
+def test_a_typed_schedule_is_saved_not_done(hub):
+    for caller, said in ((Caller(), "Every weekday at 8, open my mail"), (Caller(local=True), "every day at 9 open the news")):
+        ask(hub, caller, ("a", said))
+        done = next(m for m in caller.sent if m["type"] == "task.done")
+        assert done["ok"] and done["summary"].startswith("Saved.")
+        assert any(m["type"] == "note" for m in caller.sent) == caller.local  # the bar shows no summaries
+    assert hub.started == [] and len(bridge.saved_jobs.jobs.every(hub.jobs.folder)) == 2
+    rows = panel_of(hub, caller, {"type": "panel.get", "tab": "jobs"})["rows"]
+    assert [r["text"] for r in rows] == ["Open my mail", "Open the news"]
+    assert [r["text"] for r in panel_of(hub, caller, {"type": "panel.get"})["rows"]] == ["every day at 9 open the news", "Every weekday at 8, open my mail"]
+
+
+def test_a_saved_job_goes_the_way_of_a_typed_request_and_keeps_its_result(hub):
+    phone = Caller()
+    hub.clients.append(phone)
+    ask(hub, phone, ("a", "Every weekday at 8, open my mail"))
+    run = panel_of(hub, phone, {"type": "panel.get", "tab": "jobs"})["rows"][0]["buttons"][0]
+    assert run["label"] == "Run now"
+    asyncio.run(bridge.panel.handle(hub, phone, run["send"]["type"], run["send"]))
+    assert hub.started == ["Open my mail"]
+    hears(hub, {"ev": "transcript", "role": "user", "text": "Open my mail"}, {"ev": "transcript", "role": "agent", "text": "Outlook is open."})
+    [row] = panel_of(hub, phone, {"type": "panel.get", "tab": "jobs"})["rows"]
+    assert row["tone"] == "ok" and row["about"].endswith("Outlook is open.")
+    assert "saved job" in panel_of(hub, phone, {"type": "panel.get"})["rows"][0]["about"]
+
+
+def test_an_answer_during_a_request_is_not_a_new_request(hub):
+    ask(hub, Caller(), ("a", "Sort my downloads"))
+    hub.live_working = True
+    hears(hub, {"ev": "transcript", "role": "user", "text": "yes, by date"})
+    hub.live_working = False
+    hears(hub, {"ev": "transcript", "role": "agent", "text": "Done."})
+    assert [(r["text"], r["ok"]) for r in hub.activity.rows()] == [("Sort my downloads", True)]

@@ -722,6 +722,12 @@ class LocalLiveBackend:
         if self_action is not None:
             await self._handle_self_control(self_action)
             return
+        from .. import jobs
+
+        saved = jobs.take(goal)  # Echo: "every weekday at 8, open my mail" is kept, not done now
+        if saved is not None:
+            await self._say(saved)
+            return
         self._goal, self._tries, self._busy = goal, 0, True
         lines = self._instant_lines(goal) or await self._named_clicks(goal)
         if lines:
