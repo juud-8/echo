@@ -91,3 +91,12 @@ def test_after_a_no_another_way_is_still_open(monkeypatch):
     agent, _, asked = _press_send(monkeypatch, ['click @"Send"', 'press ctrl+s\ndone "Saved."'], yes=(2,))
     out = asyncio.run(agent.tool_operate("Send it, or save it"))
     assert len(asked) == 2 and out["ok"] is True, out
+
+
+def test_after_a_repeated_no_the_answer_still_comes(monkeypatch):
+    """The second run with Claude planning: it had read "Meeting at ten", asked for the refused click once more,
+    and the user got "You said no to that" instead of the time."""
+    agent, cloud, asked = _press_send(monkeypatch, ['click @"Send"', 'click @"Send"', 'done "The meeting is at ten."'])
+    out = asyncio.run(agent.tool_operate("When is the meeting on this page?"))
+    assert len(asked) == 1 and len(cloud.prompts) == 3  # never asked again
+    assert out["ok"] is True and "at ten" in str(out), out

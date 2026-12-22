@@ -708,6 +708,8 @@ class LocalLiveBackend:
             text = f"I pressed undo in {name}" + (f" {sent} times" if sent > 1 else "") + ("." if not reason else ", then had to stop.")
         elif reason.startswith("busy"):
             text = "I'm still working. Say stop first, then undo."
+        elif reason == "stopped early":
+            text = "The undo was cut short. Look at the app before you try again."
         elif reason:
             text = f"I didn't undo anything. {name or 'The app I changed'} isn't in front any more, or the safety check stopped it."
         else:

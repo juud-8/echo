@@ -322,7 +322,8 @@ class FreefallService:
     async def _drain_brain(self, brain) -> None:
         assert brain is not None and brain.stdout is not None
         while line := await brain.stdout.readline():
-            log.debug("brain: %s", line.decode("utf-8", "replace").rstrip())
+            text = line.decode("utf-8", "replace").rstrip()
+            log.log(logging.INFO if text.startswith("note: ") else logging.DEBUG, "brain: %s", text)
         if not self.closing and brain is self.brain and self.client and self.client.returncode is None:
             code = await brain.wait()
             # 4294967295 is what Windows reports for a process another program ended (Stop-Process does).

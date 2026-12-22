@@ -69,9 +69,20 @@ def undo_steps(text: str) -> int | None:
     return int(count) if count.isdigit() else UNDO_COUNTS[count]
 
 
+def note_error(what: str, exc: BaseException) -> None:
+    """One line for Echo's log: which error and where. Never its text, which can hold the user's words."""
+    tb = exc.__traceback__
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    where = f" in {tb.tb_frame.f_code.co_name}, line {tb.tb_lineno}" if tb is not None else ""
+    print(f"note: {what}: {type(exc).__name__}{where}", file=sys.stderr, flush=True)
+
+
 def edit_line(line: str) -> bool:
     # Only count likely edits. A focus click, open, shortcut or scroll
-    # must never buy a Ctrl+Z against unrelated user history.
+    # must never buy a Ctrl+Z against unrelated user history. A full path goes into an Open or Save box.
+    if re.match(r'\s*type\s+"(?:[a-z]:\\|%\w+%\\|\\\\)', line, re.I):
+        return False
     return line_verb(line) in {"type", "drag"} or bool(re.fullmatch(
         r"press (?:ctrl\+[vx]|shift\+insert|delete|del|backspace|space|[a-z0-9])", line.strip(), re.I
     ))
@@ -1654,6 +1665,7 @@ class LiveAgent:
                 raise
             except Exception as exc:
                 self.metrics.errors.append(f"{type(exc).__name__}: {exc}"[:200])
+                note_error(f"a {ev.kind} event was lost", exc)
             if ev.kind == "closed":
                 if self.s.live is self:
                     await self.s.live_stop(disconnected=True)
@@ -1961,7 +1973,8 @@ class LiveAgent:
             if ev.final:  # a whole reply, not a piece of one
                 self.trace.append({"t": round(s.clock.now(), 3), "agent": ev.text[-200:]})
                 extra: dict = {} if ev.ok else {"ok": False}
-                if self.undo_count and self.undo_t >= self.user_t:  # edits of this request that can be taken back
+                # Edits of this request that can be taken back. A session opened for an undo has no request yet.
+                if self.undo_count and (self.user_t is None or self.undo_t >= self.user_t):
                     extra["undo"] = self.undo_count
                 await s.emit("live.transcript", role="agent", text=ev.text[-400:], final=True, **extra)
                 return
@@ -2400,6 +2413,7 @@ class LiveAgent:
     async def _undo(self, steps: int, words: str = "") -> None:
         sent = 0
         reason = ""
+        app = self.undo_app
         try:
             await self.s.emit("live.activity", who="agent", active=True)
             async with self._action_turn() as error:
@@ -2432,8 +2446,14 @@ class LiveAgent:
                 note = f"[Echo] Sent {sent} Ctrl+Z to {app or 'no app'}. {reason} Do not retry. Wait for the user."
             self.trace.append({"undo": sent, "app": app, "reason": reason})
             await self.backend.send_text(note)
-        except Exception as exc:
+        except (Exception, asyncio.CancelledError) as exc:
+            # Never end without a word: the user would take it for done.
             self.metrics.errors.append(f"undo: {exc}"[:200])
+            note_error(f"the undo ended early after {sent} step(s)", exc)
+            if not self.closed and (tell := getattr(self.backend, "undone", None)) is not None:
+                await tell(sent, app, "stopped early")
+            if isinstance(exc, asyncio.CancelledError):
+                raise
         finally:
             if not self.job_open and not self.closed:
                 await self.s.emit("live.activity", who="agent", active=False)
@@ -2621,6 +2641,7 @@ class LiveAgent:
             grounder = getattr(self.resolver, "grounder", None)
             local = minicpm.Planner(getattr(grounder, "confidence", 0.85))
             negatives = 0
+            said_again = False  # Claude repeated a step the user had said no to
             unresolved = False
             last_lines: list[str] = []
             last_refused_lines: list[str] = []
@@ -3419,7 +3440,7 @@ class LiveAgent:
                                     if ring.seq > after:
                                         plan_after = ring.seq
                                 continue
-                            elif out.get("declined") == "again":
+                            elif out.get("declined") == "again" and said_again:
                                 entry["error"] = "declined twice"
                                 return result(USER_SAID_NO, final=True)
                             else:
@@ -3427,6 +3448,10 @@ class LiveAgent:
                                 if out.get("declined"):
                                     outcome = (f"the user said no to {err_text.split(' (denied', 1)[0][:80]}, or did not answer. It did not run. "
                                                "Never ask for it again, by this or another way. Do what is left of the request, or end with fail.")
+                                if out.get("declined") == "again":
+                                    said_again = True  # one more turn, without a question: the answer may already be on the screen
+                                    outcome = ("the user already said no to that step, so it did not run and never will. If the request "
+                                               "was a question and you have read the answer, end with done and that answer. Otherwise end with fail.")
                                 sent = ([local.action["description"]] if trained else lines)[:ran_count]
                                 if ran_count:
                                     failures = 0

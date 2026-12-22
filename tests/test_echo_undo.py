@@ -6,6 +6,8 @@ import json
 import pytest
 from test_live_control import local_session
 
+from freefall.live.agent import edit_line
+from freefall.live.base import LiveEvent
 from freefall.live.local import LocalLiveBackend
 
 
@@ -127,6 +129,8 @@ def test_a_spoken_undo_is_not_done_twice():
     ((0, "notepad.exe", "Undo blocked by focus or safety checks."), "Notepad isn't in front", False),
     ((0, "", "busy: another action is running"), "still working", False),
     ((0, "", ""), "nothing I can undo", False),
+    ((0, "notepad.exe", "stopped early"), "undo was cut short", False),
+    ((1, "notepad.exe", "stopped early"), "I pressed undo in Notepad, then had to stop.", True),
 ])
 def test_what_it_says(what, says, ok):
     b = LocalLiveBackend(interpreter=None)
@@ -138,3 +142,66 @@ def test_what_it_says(what, says, ok):
     b._say = say
     asyncio.run(b.undone(*what))
     assert says in said[0][0] and said[0][1] is ok
+
+
+@pytest.mark.parametrize("what", ["breaks", "is stopped"])
+def test_an_undo_that_ends_badly_still_answers(what):
+    """An undo that broke or was cancelled ended without a word, and the phone showed it as done."""
+    async def check(s, a):
+        await a.tool_act(['type "bread"'])
+
+        async def act(batch):
+            if what == "breaks":
+                raise RuntimeError("no answer from the driver")
+            raise asyncio.CancelledError
+
+        s.live_act = act
+        a.start_undo(1)
+        await asyncio.gather(*a.tasks, return_exceptions=True)
+        assert len(a.told) == 1 and a.told[0][0] == 0 and a.told[0][2]
+
+    run(check)
+
+
+def test_an_undo_with_edits_left_answers_in_a_fresh_session():
+    """2026-12-22, with Claude planning: two edits (the path of the file, then the word), so one was left
+    after the undo. The new session had no request yet to compare it with: the answer broke and was lost."""
+    async def go():
+        s = session()
+        said = []
+        real = s.emit
+
+        async def emit(kind, **data):
+            if kind == "live.transcript":
+                said.append((data["text"], data.get("undo")))
+            await real(kind, **data)
+
+        try:
+            await s.live_start()
+            await s.live.tool_act(['type "groceries.txt"', 'type "bread"'])
+            await s.live_stop()
+            await s.live_start()  # as it is: no request in it
+            s.emit = emit
+            s.live.backend.undone = LocalLiveBackend.undone.__get__(s.live.backend)
+
+            async def say(text, done=True, ok=True):
+                await s.live._on_event(LiveEvent("transcript_out", text=text, final=True, ok=ok))
+
+            s.live.backend._say = say
+            s.live.start_undo(1)
+            await asyncio.gather(*s.live.tasks)
+            assert said == [("I pressed undo in Notepad.", 1)] and s.lines[-1] == "press ctrl+z"
+        finally:
+            await s.close()
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("line, edit", [
+    ('type "bread"', True), ('type "C: is full"', True), ("press ctrl+v", True), ("press ctrl+s", False),
+    ('type "%USERPROFILE%\\Documents\\groceries.txt"', False), ('type "C:\\Users\\me\\a.txt"', False),
+    ('type "\\\\server\\share\\a.txt"', False),
+])
+def test_a_path_for_a_file_dialog_is_no_edit(line, edit):
+    """It goes into an Open or Save box. Counted as an edit, undo would take back an older change of the user's."""
+    assert edit_line(line) is edit
