@@ -524,6 +524,14 @@ class Run:
                 seen.summary, said_at = m.get("text", ""), time.monotonic()
         return seen
 
+    async def _read_old(self) -> None:
+        """What still came in after the last task is not an answer to the next one."""
+        try:
+            while True:
+                await asyncio.wait_for(self.ws.recv(), 0.05)
+        except TimeoutError:
+            pass
+
     async def one(self, task: Task) -> dict:
         _clean_folder()
         self.server.reset(task.script)
@@ -533,12 +541,14 @@ class Run:
         t0 = time.monotonic()
         if not problem:
             self.due = (time.time() + 8) // 60 * 60 + 60  # the next minute, at least a few seconds away
+            await self._read_old()
             for text in task.asks:
                 seen.append(await self.ask(text.replace("{soon}", time.strftime("%H:%M", time.localtime(self.due))), task))
             took = time.monotonic() - t0 - (SETTLED * len(seen) if self.live_first else 0)
             if any(s.ok is None for s in seen):
                 problem = "no answer in time"
-            wrong = task.check(self, seen)  # the real result counts, whatever Echo said
+            # The real result counts, whatever Echo said. In a thread: a check may wait a minute, and the connection must live on.
+            wrong = await asyncio.to_thread(task.check, self, seen)
             asked = [q for s in seen for q in s.asked]
             problem = wrong or problem or want(task.may_ask or not asked, f"it asked: {asked[:1]}")
         else:

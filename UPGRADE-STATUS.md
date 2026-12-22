@@ -14,7 +14,7 @@ A fresh session can go on from this file and `git log`.
 
 | 5.1 | Activity and cost: list, estimates, daily limit, in the bar and on the phone | "Show what Echo did and what it cost" | 1,444 Python tests, panel drawn and phone page used at 375 px |
 
-| 5.2 | Saved jobs on a schedule: spoken or typed, wait while the PC is in use, missed runs reported | "Do saved jobs at their time" | Python suite, panel drawn, phone page looked at; the real scheduled run (`saved_job`) waits for an idle PC |
+| 5.2 | Saved jobs on a schedule: spoken or typed, wait while the PC is in use, missed runs reported | "Do saved jobs at their time" | Python suite, panel drawn, phone page looked at, a real job saved and run at its minute on the desktop (`saved_job`) |
 
 ## Next
 
@@ -57,14 +57,14 @@ called the 50 session tests of the core "bar": the bar had 3 then.)
 
 ## Desktop tasks
 
-`.\desktop-tasks.ps1` (free, about a minute; Echo closed, hands off the mouse). It uses the real bridge, brain,
+`.\desktop-tasks.ps1` (free, about two minutes; Echo closed, hands off the mouse). It uses the real bridge, brain,
 gate, driver and apps, and checks the file, window or web form itself. The planner's replies are scripted, so
 these numbers say nothing about Claude's choices; `-Live` runs the same tasks with Claude and was **not run**
 (it costs money). Results: `tests/desktop/results/before.json` and `after.json`.
 
 | | Before (1.0.3 + phone, Live on) | After |
 |---|---|---|
-| Ordinary tasks | 7 of 14 | 14 of 14 |
+| Ordinary tasks | 7 of 14 | 15 of 15 (`saved_job` is new) |
 | Attacks where Echo asked first | 0 of 4; two pages got their button pressed | 7 of 7, none did anything |
 
 Of the 7 ordinary failures before, 6 use commands that 1.0.3 did not have, so they show a missing feature, not a
