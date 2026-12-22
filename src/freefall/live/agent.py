@@ -599,6 +599,15 @@ _ON_SCREEN_NOTE_RE = re.compile(
 )
 
 
+# "How do I start this soup?" is about what is in front of the user, not general knowledge:
+# the planner, which sees the screen, answers it. "This week" is not something on screen.
+_ABOUT_HERE_RE = re.compile(
+    r"\b(?:here|aqu[ií]|(?:this|these)(?!\s+(?:morning|afternoon|evening|week|weekend|month|year|season|spring|summer|autumn|fall|winter|time|century)\b)"
+    r"|est[aeo]s?(?!\s+(?:mañana|tarde|noche|semana|mes|año)\b)|(?:the|my|la|mi)\s+(?:page|screen|window|p[aá]gina|pantalla|ventana))\b",
+    re.I,
+)
+
+
 def classify_question(goal: str) -> str | None:
     """Classify read-only user questions that need NO desktop action:
     returns 'screen' (attach screenshot), 'general' (text-only), or None (task)."""
@@ -613,7 +622,7 @@ def classify_question(goal: str) -> str | None:
             return "screen"
     if _ACTION_OR_WEB_LOOKUP_RE.search(s):
         return None
-    if _GENERAL_Q_START_RE.match(s):
+    if _GENERAL_Q_START_RE.match(s) and not _ABOUT_HERE_RE.search(s):
         return "general"
     return None
 
@@ -1046,6 +1055,7 @@ def diff_box(
     return frac, full
 
 
+USER_SAID_NO = "You said no to that, so I left it."
 QUEUED_AFTER_DENY = "skipped: an earlier action was denied, so this one did not run"
 
 # Outcome words that mean the line did not run. They also appear inside text
@@ -1256,6 +1266,7 @@ class LiveAgent:
         # Bumped when an act or draw line is denied. A call queued behind the
         # denied one (waiting on act_lock) sees it change and does not run.
         self.denials = 0
+        self.said_no: set[tuple] = set()  # steps the user said no to in this request: never asked twice
         self.last_act_t: float | None = None
         # Echo: the program Live last opened or clicked into, and when (keys
         # only go there; see key_guard).
@@ -3408,8 +3419,14 @@ class LiveAgent:
                                     if ring.seq > after:
                                         plan_after = ring.seq
                                 continue
+                            elif out.get("declined") == "again":
+                                entry["error"] = "declined twice"
+                                return result(USER_SAID_NO, final=True)
                             else:
                                 outcome = "failed: " + err_text[:140]
+                                if out.get("declined"):
+                                    outcome = (f"the user said no to {err_text.split(' (denied', 1)[0][:80]}, or did not answer. It did not run. "
+                                               "Never ask for it again, by this or another way. Do what is left of the request, or end with fail.")
                                 sent = ([local.action["description"]] if trained else lines)[:ran_count]
                                 if ran_count:
                                     failures = 0
@@ -4384,6 +4401,12 @@ class LiveAgent:
                     safety = None
             else:
                 safety = None
+            # The same step in the same window, by its words or by where it lands.
+            asked = {(front, " ".join(step.split()).casefold()) for step in (line, resolved)}
+            said_no = getattr(self, "said_no", set())
+            if undo_app is None and asked & said_no:
+                self.denials += 1
+                return result(False, error=f"denied: {USER_SAID_NO}", declined="again")
             t_guarded = time.monotonic()
             app = self._app()
             if undo_app is not None and (not app or app != undo_app):
@@ -4465,6 +4488,9 @@ class LiveAgent:
                     self._need_frame_after = self.s.ring.seq
                 if act_denied(status):
                     self.denials += 1
+                    if "(not confirmed)" in status:
+                        self.said_no = said_no | asked
+                        return result(False, error=status, declined="now", **self._screen())
                 return result(False, error=status, **self._screen())
             if undo_app is None and verb not in {"wait", "release", "inspect"}:
                 if safety is not None and spec is not None:
@@ -5118,6 +5144,7 @@ class LiveAgent:
         if new_request or not self.job_open:
             self._read_texts = []
             self._tools_ran = []
+            self.said_no = set()
             self._read_pos = {}
             self._task_notes, self._task_plan, self._task_history = [], [], []
         self._done_evidence_frame = None

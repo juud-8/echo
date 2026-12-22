@@ -158,7 +158,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-`.\desktop-tasks.ps1` runs 26 real tasks on your desktop and checks the files, windows and web forms they leave behind (free, about two minutes; close Echo and leave the mouse alone). Add `-Live` to let Claude plan them, which costs a few cents.
+`.\desktop-tasks.ps1` runs 26 real tasks on your desktop and checks the files, windows and web forms they leave behind (free, about two minutes; close Echo and leave the mouse alone). Add `-Live` to let Claude plan them: that costs money (about 2 cents in our one run; it stops at 25).
 
 ### 2. Rust Windows Client & Companion Bar
 ```powershell

@@ -38,6 +38,8 @@ Moves:
 - "answer": they answered Echo's own question. "goal" = the original request, completed with their answer.
 - "reply": a question or remark to answer without changing the task ("how is it going?", "what are you doing?"). Put the answer in "say", using what Echo is doing.
 
+You cannot see the screen. A question about what is on it ("what does this page say?", "is this one any good?", "summarise this") is "new" with goal = their words, even while a question of Echo's is open; only while Echo is working on something is it "reply" or "add".
+
 Rules: approve/deny only when a confirmation is open, and only from clear words (yes / sure / do it / go ahead / sí / dale vs no / don't / cancel / mejor no). If you are unsure what they meant, use "reply" with a very short question in "say". "say" is spoken aloud: keep it under 12 words, same language as the user. Keep it empty for "continue"."""
 
 

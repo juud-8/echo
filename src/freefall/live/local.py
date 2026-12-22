@@ -55,6 +55,13 @@ _SHOW_ME = re.compile(
 )
 
 
+# A question about what is in front of the user ("Is this kettle any good?", "Summarise this page").
+_ABOUT_THE_SCREEN = re.compile(
+    r"\b(?:this|these|here|on\s+(?:the|my)\s+screen|(?:the|my)\s+(?:page|screen|window)|est[aeo]s?|aqu[ií]|(?:la|mi)\s+(?:p[aá]gina|pantalla|ventana))\b",
+    re.I,
+)
+
+
 def classify_self_control(text: str) -> str | None:
     """Route voice/text requests about Echo itself BEFORE the planner so Echo
     controls its own UI/voice/Live state without touching any user application."""
@@ -78,7 +85,8 @@ def _short_done_reply(summary: str, goal: str = "") -> str:
     s = _re.sub(r"\s{2,}", " ", s).strip(" .,:;-")
     if not s or s.lower() in ("done", "completed", "finished", "ok"):
         return "Done."
-    if _re.search(r"\?|\b(?:what|who|where|when|why|how|which|tell\s+me|read\s+me|explain|summarize|convert)\b", goal or "", _re.I):
+    if _re.search(r"\?|\b(?:what|who|where|when|why|how|which|tell\s+me|read\s+me|explain|describe|summari[sz]e|sum\s+up|convert|translate"
+                  r"|resum(?:e|en|ir)\s+(?:est[aeo]s?|el|la)|traduce|describe|explica|dime|l[eé]eme)\b", goal or "", _re.I):
         return s[:220]
     if len(s) > 48 or _re.match(r"^(?:opened|navigated|clicked|typed|scrolled|created|saved|switched|set|went)\b", s, _re.I):
         return "Done."
@@ -669,6 +677,10 @@ class LocalLiveBackend:
             # real words are never thrown away: they answer the question or start a request.
             move = {"do": "answer" if self._question else "new", "goal": "" if self._question else text,
                     "add": "", "say": ""}
+        if move.get("do") == "reply" and not self._busy and not confirm and _ABOUT_THE_SCREEN.search(text):
+            # 2026-12-22: with an old question of Echo's still open, "What does this page say about
+            # bulbs?" got "I can't see any bulbs". This step sees no screen; the planner does.
+            move = {"do": "new", "goal": text, "add": "", "say": ""}
         await self._act_on(move, text)
 
     async def _new_request(self, text: str) -> None:

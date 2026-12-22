@@ -355,6 +355,7 @@ class Hub:
             why = "There is nothing I can undo."
         elif saved_jobs.idle_s() < time.monotonic() - self.ended - 2:
             why = "Somebody has used the PC since then, so I didn't press undo there."
+            log.info("Undo refused: last input %.1f s ago, the request ended %.1f s ago", saved_jobs.idle_s(), time.monotonic() - self.ended)
         if why:
             await c.send({"type": "note", "text": why})
             return
