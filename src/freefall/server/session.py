@@ -468,11 +468,13 @@ class Session:
         if future and not future.done():
             future.set_result(value)
 
-    async def ask_outside(self, line, why):
+    async def ask_outside(self, line, why, step=""):
         """Allow or Deny for a line that does not go through the gate (file and
-        script lines) while a page gives orders."""
+        script lines) while a page gives orders, and for a connected tool that may
+        change something (`step`: what it does)."""
         key = uuid.uuid4().hex
-        what = f"{why[0].upper()}{why[1:]}. Next step: {line.strip()[:90]}"
+        step = step or f"Next step: {line.strip()[:90]}"
+        what = f"{why[0].upper()}{why[1:]}. {step}" if why else step
         await self.label("Waiting for you")
         self.open_confirm = (key, what)
         approved = await self.request(

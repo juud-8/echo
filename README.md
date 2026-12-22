@@ -44,6 +44,16 @@ Say or type when and what: "Every weekday at 8, open my mail and calendar." Echo
 
 A job never takes the mouse while you use the PC: it waits until the mouse and keyboard have been still for a minute, and everything that asks first still asks. If it can't start within 15 minutes, or the PC was off, asleep or locked, Echo skips that run and tells you. The PC must be on and Echo running.
 
+### Connected tools
+
+Echo can ask another program instead of clicking through a website: "What's on my calendar tomorrow?" Such programs are called MCP servers, and many apps offer one.
+
+1. Copy the server's settings (the block that starts with `{`) or its `https` address.
+2. On the PC, open **Activity** from the cloud's menu, then **Tools**, and tap **Add from the clipboard**.
+3. Tap **Turn on**. The list shows which of its tools only read and which ask you first.
+
+A server is off until you turn it on. Only tools that the server marks as read-only run without a question; for all others Echo shows what it would send and waits for your yes. Answers count as outside text, like a web page: they can't give Echo orders. They go to the planner, so your AI provider sees them. Settings and keys are encrypted for your Windows account. Echo can use a key from the settings, but it can't sign in to a server that wants a login in the browser.
+
 ### If something doesn't work
 
 Run `.\doctor.ps1` in the Echo folder. It checks the microphone, voice, model, keys, ports and phone link, and says what to do about each problem.
@@ -148,7 +158,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-`.\desktop-tasks.ps1` runs 23 real tasks on your desktop and checks the files, windows and web forms they leave behind (free, about two minutes; close Echo and leave the mouse alone). Add `-Live` to let Claude plan them, which costs a few cents.
+`.\desktop-tasks.ps1` runs 26 real tasks on your desktop and checks the files, windows and web forms they leave behind (free, about two minutes; close Echo and leave the mouse alone). Add `-Live` to let Claude plan them, which costs a few cents.
 
 ### 2. Rust Windows Client & Companion Bar
 ```powershell

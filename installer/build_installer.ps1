@@ -39,7 +39,9 @@ if ($LASTEXITCODE -ge 8) { throw "robocopy brain\python failed ($LASTEXITCODE)" 
 if ($LASTEXITCODE -ne 0) { throw "pip install of the speech packages failed ($LASTEXITCODE)" }
 & (Join-Path $dstPy "python.exe") -c "import numpy, onnxruntime, onnx_asr, importlib.util as u; assert u.find_spec('misaki'); print('speech packages OK')"
 if ($LASTEXITCODE -ne 0) { throw "the speech packages do not load ($LASTEXITCODE)" }
-if ($LASTEXITCODE -ne 0) { throw "speech packages do not import" }
+# Connected tools (src\freefall\connected.py) use the mcp package that the Freefall runtime ships.
+& (Join-Path $dstPy "python.exe") -c "import mcp.client.stdio, mcp.client.streamable_http; print('mcp package OK')"
+if ($LASTEXITCODE -ne 0) { throw "the mcp package is missing from the staged Python: connected tools would not work ($LASTEXITCODE)" }
 # pip's compiled files and its launchers in Scripts hold the path of this folder (the builder's user name); Echo needs neither.
 Get-ChildItem $dstPy -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
 Get-ChildItem (Join-Path $dstPy "Scripts") -Filter *.exe -ErrorAction SilentlyContinue |
@@ -50,7 +52,7 @@ robocopy (Join-Path $pubRoot "src") (Join-Path $stage "freefall-src\src") /E /XD
 if ($LASTEXITCODE -ge 8) { throw "robocopy freefall-src failed ($LASTEXITCODE)" }
 
 Write-Host "4/6 Staging scrubbed bridge + relocatable paths..."
-foreach ($f in @("bridge.py", "first_run.py", "updater.py", "VERSION", "WHATSNEW.txt", "freefall_service.py", "killswitch.py", "local_model.py", "phone_link.py", "panel.py", "saved_jobs.py", "phone_web.py", "screen.py", "tray.py", "echo.ico", "PROTOCOL-NOTES.md")) {
+foreach ($f in @("bridge.py", "first_run.py", "updater.py", "VERSION", "WHATSNEW.txt", "freefall_service.py", "killswitch.py", "local_model.py", "phone_link.py", "panel.py", "saved_jobs.py", "connected_tools.py", "phone_web.py", "screen.py", "tray.py", "echo.ico", "PROTOCOL-NOTES.md")) {
   Copy-Item (Join-Path $pubRoot "bridge\$f") (Join-Path $stage "bridge\$f") -Force
 }
 Copy-Item (Join-Path $pubRoot "bridge\phone") (Join-Path $stage "bridge\phone") -Recurse -Force

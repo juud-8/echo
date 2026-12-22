@@ -18,9 +18,10 @@ A fresh session can go on from this file and `git log`.
 
 | 5.3 | Phone remote: undo, saved jobs, activity, a clear alert when Echo needs an answer | "A phone remote that asks, answers and undoes" | Python suite, page used at 375 px with a stand-in brain; not on a real iPhone |
 
+| 5.4 | Connected tools: servers the user adds, read-only tools run, others ask first | "Use other people's tools" | Python suite with a real MCP server over both transports, tab drawn for the bar and used at 375 px; no hosted service tried |
+
 ## Next
 
-5. Connected tools (MCP client)
 6. Final report
 
 ## Activity and cost (milestone 5.1)
@@ -48,6 +49,15 @@ minutes (`Session.last_edits`), and the bridge keeps the open question. Undo onl
 is in front, and not when somebody used the PC since. Allow ignores taps in the first 0.7 s. A closed page gets no alert:
 that needs a push service outside this PC.
 
+## Connected tools (milestone 5.4)
+
+`src/freefall/connected.py` (store and client), `bridge/connected_tools.py` (the Tools tab), `tool.run` in `owl_plan.py` and
+`agent.py`. Choices: the planner gets the tools as they were when the server was turned on, so a server that changes later
+cannot slip in new text or drop its question. Only `readOnlyHint: true` skips the question, and not when the tool's name starts
+with a word like add or delete. Tools whose own text gives an assistant orders are left out. Files are encrypted with DPAPI, which
+also means a file something else wrote there is ignored. A program gets Windows' usual variables and its own settings, never
+Echo's keys. Adding is only possible on the PC, from the clipboard. Not done: signing in with OAuth, which most hosted servers want.
+
 ## Test results on this PC (i5-7500, HD 630)
 
 | When | Passed | Failed | Skipped |
@@ -57,6 +67,7 @@ that needs a push service outside this PC.
 | After milestone 2 | 5,207 + 717 | 0 | 156 |
 | After milestones 3 and 4 | 5,291 + 717 + 16 parity + 4 linear | 0 | 156 |
 | After saved jobs (5.2) | 5,400 + 717 + 16 parity + 4 linear | 0 | 156 |
+| After the phone remote and connected tools (5.3, 5.4) | 5,454 + 717 + 16 parity + 4 linear | 0 | 157 |
 
 The count is lower than the baseline's because 1.0.4 removed tests; 26 tests that read files the public
 checkout leaves out now skip with a reason.

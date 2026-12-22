@@ -376,6 +376,8 @@ class Watch:
         """Why this line asks, or ""."""
         if self.told and self.answer is not True and verb not in LOOKS:
             return SAID_NO if self.answer is False else f'this page gives me orders: "{self.told}"'
+        if verb == "tool" and secret_from_screen(text, self.words, self.seen):
+            return "gives a password or card number from the screen to a connected tool"
         return asks(verb, text, words=self.words, seen=self.seen, here=self.here, title=title, allowed=self.allowed)
 
     def answered(self, verb: str, text: str, yes: bool) -> None:

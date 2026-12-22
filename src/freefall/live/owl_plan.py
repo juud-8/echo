@@ -20,6 +20,7 @@ from io import BytesIO
 import httpx
 from PIL import Image
 
+from .. import connected
 from ..types import Frame
 
 WIDTH = int(os.environ.get("ECHO_PLAN_WIDTH", "1280"))
@@ -104,7 +105,7 @@ def _menu(line: str) -> list[str]:
     return [f'click @"{p.strip()}"' for p in re.split(r"\s*(?:>|→|»)\s*", m[1]) if p.strip()] if m else [line]
 
 
-LINE = re.compile(r'^\s*(open|type|press|click|double|drag|scroll|move|note\.show|note\.update|note\.hide|file\.mkdir|file\.write|file\.copy|file\.move|file\.rename|file\.list|premiere\.timeline|(?:blender|photoshop|aftereffects)\.run|echo\.update|remember|read|plan|check|done|fail|ask|wait)\b.*$', re.I)
+LINE = re.compile(r'^\s*(open|type|press|click|double|drag|scroll|move|note\.show|note\.update|note\.hide|file\.mkdir|file\.write|file\.copy|file\.move|file\.rename|file\.list|premiere\.timeline|(?:blender|photoshop|aftereffects|tool)\.run|echo\.update|remember|read|plan|check|done|fail|ask|wait)\b.*$', re.I)
 
 
 def shrink_cloud_frame(frame: Frame, max_width: int = CLOUD_WIDTH, quality: int = CLOUD_JPEG_QUALITY) -> Frame:
@@ -203,7 +204,7 @@ def _split(raw: str) -> list[str]:
     return [c.strip() for c in out if c.strip()]
 
 
-_RUN_TOGETHER = re.compile(r"\s{2,}(?=(?:open|type|press|click|double|drag|scroll|move|note\.show|note\.update|note\.hide|file\.[a-z]+|premiere\.timeline|(?:blender|photoshop|aftereffects)\.run|remember|read|plan|check|done|fail|ask)\b)", re.I)
+_RUN_TOGETHER = re.compile(r"\s{2,}(?=(?:open|type|press|click|double|drag|scroll|move|note\.show|note\.update|note\.hide|file\.[a-z]+|premiere\.timeline|(?:blender|photoshop|aftereffects|tool)\.run|remember|read|plan|check|done|fail|ask)\b)", re.I)
 
 
 def parse(text: str) -> tuple[list[str], str | None, str]:
@@ -373,6 +374,8 @@ class Planner:
             parts.append("On screen (names Windows reports): " + ", ".join(names[:NAMES]))
         if self.notes_context:
             parts.append(self.notes_context)
+        if tools := connected.for_planner(self.goal):
+            parts.append(tools)
         if self.plan:
             parts.append("Your plan (already written: tick items off with check N, only when finished; do the first unticked one; write a new plan line only if this one no longer fits):\n" + "\n".join(
                 f"[{'x' if it['done'] else ' '}] {i}. {it['text']}" for i, it in enumerate(self.plan, 1)))

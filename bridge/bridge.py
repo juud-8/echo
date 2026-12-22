@@ -28,6 +28,7 @@ from websockets.http11 import Request, Response
 
 import panel
 import phone_web
+import connected_tools
 import saved_jobs
 from freefall_service import FreefallService
 from killswitch import EscTwice
@@ -322,6 +323,7 @@ class Hub:
         self.last_say = ""
         self.activity = panel.activity.Activity(panel.FOLDER)
         self.jobs = saved_jobs.SavedJobs(self)
+        self.tools = connected_tools.Tools(self)
         self._last_task_text: str = ""
         self._last_sent: tuple[str, list[str], float] = ("", [], -1e9)
         self.on_status = lambda: None  # the tray icon refreshes itself here
