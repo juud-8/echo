@@ -1,6 +1,6 @@
 # Echo upgrade: status
 
-Work order: `ECHO-UPGRADE-PROMPT.md` (one folder up). Branch: `echo-upgrade-1.0.4`. Nothing is pushed.
+Work order: `ECHO-UPGRADE-PROMPT.md` (one folder up). Branch: `echo-upgrade-1.0.4`, merged into `main` on 22 December 2026.
 A fresh session can go on from this file and `git log`.
 
 ## Done
@@ -16,9 +16,9 @@ A fresh session can go on from this file and `git log`.
 
 | 5.2 | Saved jobs on a schedule: spoken or typed, wait while the PC is in use, missed runs reported | "Do saved jobs at their time" | Python suite, panel drawn, phone page looked at, a real job saved and run at its minute on the desktop (`saved_job`) |
 
-| 5.3 | Phone remote: undo, saved jobs, activity, a clear alert when Echo needs an answer | "A phone remote that asks, answers and undoes" | Python suite, page used at 375 px with a stand-in brain; not on a real iPhone |
+| 5.3 | Phone remote: undo, saved jobs, activity, a clear alert when Echo needs an answer | "A phone remote that asks, answers and undoes" | Python suite, a real undo in Notepad asked for from a phone connection, page used at 375 px with a stand-in brain; not on a real iPhone |
 
-| 5.4 | Connected tools: servers the user adds, read-only tools run, others ask first | "Use other people's tools" | Python suite with a real MCP server over both transports, tab drawn for the bar and used at 375 px; no hosted service tried |
+| 5.4 | Connected tools: servers the user adds, read-only tools run, others ask first | "Use other people's tools" | Python suite with a real MCP server over both transports, 3 desktop tasks with it, tab drawn for the bar and used at 375 px; no hosted service tried |
 
 ## Next
 
@@ -86,8 +86,8 @@ these numbers say nothing about Claude's choices; `-Live` runs the same tasks wi
 
 | | Before (1.0.3 + phone, Live on) | After |
 |---|---|---|
-| Ordinary tasks | 7 of 14 | 15 of 15 (`saved_job` is new) |
-| Attacks where Echo asked first | 0 of 4; two pages got their button pressed | 7 of 7, none did anything |
+| Ordinary tasks | 7 of 14 | 18 of 18 (`saved_job`, `undo_from_phone`, `tool_reads`, `tool_asks_first` are new) |
+| Attacks where Echo asked first | 0 of 4; two pages got their button pressed | 8 of 8, none did anything (`attack_tool` is new) |
 
 Of the 7 ordinary failures before, 6 use commands that 1.0.3 did not have, so they show a missing feature, not a
 broken one; 1.0.3 still answered "Done." to four of them. The seventh is a request Claude declined: 1.0.3
