@@ -137,6 +137,8 @@ function onMessage(m) {
       break;
     case "action.point": pulse(m); break;
     case "note": say(m.text, "note"); break;
+    case "panel": showPanel(m); break;
+    case "panel.changed": if (!$("panel").hidden && m.tab === tab) send({ type: "panel.get", tab }); break;
     case "key.needed": say("Echo needs an API key. Add it from the Echo menu on the PC.", "bad"); break;
     case "error": say(m.message === "busy" ? "Echo is still working on the last request." : m.message, "bad"); break;
   }
@@ -212,7 +214,61 @@ function play(buf) {
   a.at = Math.max(a.at, a.ctx.currentTime + 0.06); s.start(a.at); a.at += b.duration; a.playing.add(s);
 }
 
+// --- the panel: bridge/panel.py says what is in it and what each button sends ---
+let tab = "activity";
+function panelButton(b, cls) {
+  const el = document.createElement("button");
+  el.textContent = b.label; el.className = b.on ? "primary" : cls || "";
+  if ("on" in b) el.setAttribute("aria-pressed", String(!!b.on));
+  let asked = !b.sure;
+  el.onclick = () => {
+    if (asked) { send(b.send); return; }
+    asked = true; el.textContent = b.sure; el.classList.add("sure");
+    setTimeout(() => { asked = false; el.textContent = b.label; el.classList.remove("sure"); }, 4000);
+  };
+  return el;
+}
+function showPanel(m) {
+  if ($("panel").hidden) return;
+  const top = m.tab === tab ? $("panelBody").scrollTop : 0;
+  tab = m.tab;
+  $("tabs").replaceChildren(...m.tabs.map((t) => {
+    const el = panelButton({ label: t.label, send: { type: "panel.get", tab: t.id } });
+    if (t.id === tab) el.setAttribute("aria-current", "page");
+    return el;
+  }));
+  $("panelHead").textContent = m.head || ""; $("panelHead").className = m.alert ? "alert" : "";
+  $("panelNote").textContent = m.note || "";
+  const chips = m.chips ? m.chips.options : [];
+  $("chips").replaceChildren(...chips.map((c) => panelButton(c)));
+  if (chips.length) {
+    const label = document.createElement("span");
+    label.textContent = m.chips.label; $("chips").prepend(label); $("chips").setAttribute("aria-label", m.chips.label);
+  }
+  $("rows").replaceChildren(...m.rows.map((r) => {
+    const li = document.createElement("li"); li.className = r.tone || "";
+    const add = (tag, text) => { if (text) { const e = document.createElement(tag); e.textContent = text; li.append(e); } };
+    add("strong", r.text); add("p", r.sub); add("small", r.about);
+    if ((r.buttons || []).length) {
+      const row = document.createElement("div"); row.className = "row";
+      row.append(...r.buttons.map((b) => panelButton(b))); li.append(row);
+    }
+    return li;
+  }));
+  $("panelEmpty").textContent = m.rows.length ? "" : m.empty || "";
+  $("panelButtons").replaceChildren(...(m.buttons || []).map((b) => panelButton(b)));
+  $("panelBody").scrollTop = top;
+}
+function openPanel(which) {
+  if (!send({ type: "panel.get", tab: which })) return;
+  $("panel").hidden = false; $("panelHead").textContent = "One moment…"; $("panelHead").focus();
+}
+function closePanel() { $("panel").hidden = true; $("moreBtn").focus(); }
+
 // --- controls ------------------------------------------------------------
+$("moreBtn").onclick = () => openPanel(tab);
+$("panelClose").onclick = closePanel;
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("panel").hidden) closePanel(); });
 function request(text) {
   text = text.trim();
   if (!text) return false;

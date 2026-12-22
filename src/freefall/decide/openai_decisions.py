@@ -7,6 +7,7 @@ import httpx
 
 from ..providers._http import client
 from ..providers.openai_responses import image_part
+from ..spending import decision
 from .structured import answers, levels, validate
 
 
@@ -50,7 +51,9 @@ class OpenAIDecisions:
             timeout=httpx.Timeout(30.0, connect=10.0),
         )
         response.raise_for_status()
-        return answers(questions, response.json()["answers"], self.name, start)
+        reply = response.json()
+        decision("openai:gpt-6-luna", reply, text + str(state or "") + str(body["questions"]), len(images))
+        return answers(questions, reply["answers"], self.name, start)
 
 
 async def _warm(self):

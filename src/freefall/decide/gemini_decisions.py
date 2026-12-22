@@ -36,6 +36,7 @@ from time import perf_counter
 import httpx
 
 from ..providers._http import client
+from ..spending import decision
 from .base import MalformedDecision
 from .structured import answers, levels, validate
 
@@ -177,6 +178,7 @@ class GeminiDecider:
             result = answers(questions, rows(questions, reply), self.name, start)
         except (ValueError, TypeError, RecursionError):
             raise MalformedDecision("Gemini Decisions sent no usable answers") from None
+        decision(f"gemini:{self.model}", reply, text + str(state or "") + str(body["questions"]), len(images))
         usage = reply.get("usage") if isinstance(reply, dict) else None
         if isinstance(usage, dict) and isinstance(usage.get("total_input_tokens"), int):
             self.input_tokens += usage["total_input_tokens"]

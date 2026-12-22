@@ -47,7 +47,7 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 
 use crate::link::Link;
-use crate::{menu, store, tour};
+use crate::{menu, panel, store, tour};
 
 /// Must match `freefall_windows::win::input::ECHO_BAR_CLASS`.
 pub const CLASS: PCWSTR = w!("EchoBarWindow");
@@ -1310,6 +1310,13 @@ fn open_tour(b: &mut Bar) {
     let _ = std::fs::write(store::home().join("tour-seen"), b"1");
 }
 
+fn open_panel(b: &mut Bar, tab: &str) {
+    // SAFETY: the module handle of this exe.
+    let instance = unsafe { GetModuleHandleW(None) }.unwrap_or_default();
+    panel::open(b.hwnd, instance.into());
+    send(b, json!({"type": "panel.get", "tab": tab}));
+}
+
 /// A request picked in the tour: sent as if typed.
 fn try_example(b: &mut Bar, text: &str) {
     b.input = text.encode_utf16().collect();
@@ -1437,6 +1444,7 @@ fn menu_choice(b: &mut Bar, act: menu::Act) {
         Act::Autostart => store::set_autostart(!store::autostart()),
         Act::Hide => show(b, false),
         Act::Tour => open_tour(b),
+        Act::Activity => open_panel(b, "activity"),
         Act::Quit => {
             send(b, json!({"type": "app.quit"}));
             // SAFETY: ends this thread's message loop.
@@ -1539,6 +1547,12 @@ fn on_message(b: &mut Bar, v: &Value) {
             let need = planner_key(b);
             let saved = menu::KEYS.iter().position(|k| k.0 == need).is_some_and(|i| b.keys & (1 << i) != 0);
             tour::setup(|t| t.key = saved);
+        }
+        "panel" => panel::show(v),
+        "panel.changed" => {
+            if v["tab"].as_str().is_some_and(panel::shows) {
+                send(b, json!({"type": "panel.get", "tab": v["tab"]}));
+            }
         }
         "setup" => tour::setup(|t| {
             t.known = true;
@@ -1891,6 +1905,12 @@ fn handle(b: &mut Bar, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> 
             }
             Some(done)
         }
+        panel::WM_PANEL => {
+            while let Some(msg) = panel::take() {
+                send(b, msg);
+            }
+            Some(done)
+        }
         menu::WM_MENU => {
             if let Some(act) = menu::Act::from(wparam.0) {
                 menu_choice(b, act);
@@ -2224,6 +2244,7 @@ pub fn run(at_login: bool) -> Result<(), String> {
         }
         menu::register(instance.into())?;
         tour::register(instance.into())?;
+        panel::register(instance.into())?;
         let hwnd = CreateWindowExW(
             // APPWINDOW: a taskbar button (pinnable) while Echo runs.
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_APPWINDOW | WS_EX_NOACTIVATE,

@@ -120,6 +120,10 @@ class OpenAICompatibleProvider:
             if usage:
                 self.timing.input_tokens = usage.get("prompt_tokens")
                 self.timing.output_tokens = usage.get("completion_tokens")
+                details = usage.get("prompt_tokens_details")
+                hit = usage.get("prompt_cache_hit_tokens", details.get("cached_tokens") if isinstance(details, dict) else None)
+                if isinstance(hit, int):
+                    self.timing.cache_read_tokens = hit
         self.timing.mark_done()
 
 

@@ -67,6 +67,7 @@ class Controls(unittest.TestCase):
             hub = Mock(clients=set(), live_phone=None, task_id="t-1", busy=True, paused=False, last_say="")
             hub.broadcast = AsyncMock()
             hub.publish_status = AsyncMock()
+            hub.log_end = AsyncMock()
             hub._schedule_pause_expiry = lambda tid, ttl_s=600.0: bridge.Hub._schedule_pause_expiry(hub, tid, ttl_s)
             hub._cancel_pause_expiry = lambda: bridge.Hub._cancel_pause_expiry(hub)
             hub.live_working = False
@@ -114,6 +115,7 @@ class Controls(unittest.TestCase):
             hub._is_duplicate_task = lambda tid, text: bridge.Hub._is_duplicate_task(hub, tid, text)
             hub.broadcast = AsyncMock()
             hub.publish_status = AsyncMock()
+            hub.log_end = AsyncMock()
             hub.ff = Mock(live=True, task_running=False)  # a typed request goes to the live session
             hub.ff.send = AsyncMock(return_value=True)
             hub.first_run = None  # a key is saved and the models are here

@@ -15,6 +15,7 @@ mod bar;
 mod link;
 mod menu;
 #[cfg(windows)]
+mod panel;
 #[cfg(windows)]
 mod store;
 #[cfg(windows)]
@@ -34,6 +35,16 @@ fn main() {
         let dir = std::path::PathBuf::from(args.get(i + 1).cloned().unwrap_or_else(|| ".".into()));
         if let Err(e) = tour::preview(&dir) {
             store::log(&format!("tour preview: {e}"));
+        }
+        return;
+    }
+    // `Echo.exe --panel-preview FILE.json OUT.png [SCROLL] [SCALE]`: draw a panel message to a PNG and exit.
+    if let Some(i) = args.iter().position(|a| a == "--panel-preview") {
+        let num = |n: usize, or: f32| args.get(i + n).and_then(|v| v.parse().ok()).unwrap_or(or);
+        let data = args.get(i + 1).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok());
+        let out = std::path::PathBuf::from(args.get(i + 2).cloned().unwrap_or_else(|| "panel.png".into()));
+        if let Err(e) = panel::preview(&data.unwrap_or_default(), num(3, 0.0), num(4, 1.5), &out) {
+            store::log(&format!("panel preview: {e}"));
         }
         return;
     }

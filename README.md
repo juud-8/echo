@@ -32,6 +32,14 @@ Echo runs on the PC; your iPhone is the remote. You see the PC's screen, type or
 
 The PC must be on, unlocked and running Echo. The page is reachable only from your own Tailscale network, and only with the pairing key in the code. Anyone who has both can control the PC, so don't share the code. `.\phone.ps1 --off` stops sharing. For a new key, delete `bridge\token.txt` and restart Echo.
 
+### Activity and cost
+
+Right-click the cloud and open **Activity and cost**, or tap **Activity** on the phone. It lists what you asked, the result, how long it took and an estimated cost, and today's total. Set a **daily limit** there and Echo stops using paid models when it is reached, and says so. The list stays on your PC (`%USERPROFILE%\.freefall\activity`), leaves out passwords, keys and card numbers, and **Clear the list** deletes it. Costs are estimates from list prices; your provider's bill is the real number.
+
+### If something doesn't work
+
+Run `.\doctor.ps1` in the Echo folder. It checks the microphone, voice, model, keys, ports and phone link, and says what to do about each problem.
+
 ### Planners
 
 | Planner | Model | Key |
@@ -70,6 +78,7 @@ Every step thinks at the lowest setting, `low` (DeepSeek: off). With thinking of
   - Agent-controlled **on-screen floating note cards** (`note.show` / `note.update` / `note.hide`) for checklists, reminders, and visual callouts.
 - **Natural On-Device Voice**: Local CPU speech recognition (**Parakeet v3**) with Adaptive End-of-Turn detection + local 24 kHz neural voice (**Kokoro-82M ONNX**; pronunciation from `misaki`'s word lists, no GPL code).
 - **Self-Control Commands**: Say *"hide yourself"*, *"show yourself"* (or *"unhide"*, *"come back"*), *"stop listening"*, *"be quiet"*, *"unmute"*, or *"clear notes"* (English or Spanish) to control Echo directly without touching your active app.
+- **Pages can't give orders**: when a page, document or window tells an assistant what to do, Echo quotes it and asks you before going on. It also asks before it opens an address you didn't name, types a password or card number it read on the screen, or changes its own settings.
 - **Safety Gates Always On**: Sending messages/emails, submitting forms, deleting files, and interacting with password/credential fields are gated behind explicit on-screen confirmation pills and UIA password masking.
 
 ---
@@ -130,6 +139,8 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev,voice,local-stt]"
 .\.venv\Scripts\python.exe -m pytest
 ```
+
+`.\desktop-tasks.ps1` runs 21 real tasks on your desktop and checks the files, windows and web forms they leave behind (free, about a minute; close Echo and leave the mouse alone). Add `-Live` to let Claude plan them, which costs a few cents.
 
 ### 2. Rust Windows Client & Companion Bar
 ```powershell

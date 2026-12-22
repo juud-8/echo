@@ -19,6 +19,7 @@
   <span id="dot" class="dot"></span>
   <div class="who"><strong id="pc">Echo</strong><span id="state" role="status">Connecting…</span></div>
   <button id="screenBtn" class="quiet" aria-pressed="true">Hide screen</button>
+  <button id="moreBtn" class="quiet" aria-haspopup="dialog">Activity</button>
 </header>
 
 <section id="screen" aria-label="PC screen">
@@ -49,6 +50,18 @@
   <input id="text" type="text" maxlength="4000" placeholder="Ask your PC…" aria-label="Request" autocomplete="off" enterkeyhint="send">
   <button id="send" class="primary">Send</button>
 </form>
+
+<section id="panel" role="dialog" aria-modal="true" aria-labelledby="panelHead" hidden>
+  <div class="bar"><nav id="tabs"></nav><button id="panelClose" class="quiet">Close</button></div>
+  <div id="panelBody">
+    <h1 id="panelHead" tabindex="-1"></h1>
+    <p id="panelNote"></p>
+    <div id="chips" role="group"></div>
+    <ul id="rows"></ul>
+    <p id="panelEmpty"></p>
+  </div>
+  <div id="panelButtons" class="bar"></div>
+</section>
 
 <section id="pair" hidden>
   <form id="pairForm">

@@ -26,6 +26,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
+import panel
 import phone_web
 from freefall_service import FreefallService
 from killswitch import EscTwice
@@ -47,6 +48,7 @@ FEATURES = [
     "task.pause",
     "status",
     "voice",
+    "panel",
 ] if ENGINE == "freefall" else []
 if ENGINE != "freefall":
     import agent  # the legacy agent (its imports take seconds; Freefall mode skips them)
@@ -312,6 +314,7 @@ class Hub:
         self.ff = (FreefallService(self.on_ff_event, os.environ.get("ECHO_SERVICE_MODE", "drive"))
                    if ENGINE == "freefall" else None)
         self.last_say = ""
+        self.activity = panel.activity.Activity(panel.FOLDER)
         self._last_task_text: str = ""
         self._last_sent: tuple[str, list[str], float] = ("", [], -1e9)
         self.on_status = lambda: None  # the tray icon refreshes itself here
@@ -330,6 +333,20 @@ class Hub:
                 "recording": bool(self.ff and self.ff.recording),
                 "task_id": self.task_id if self.busy else None}
 
+    # --- the activity list --------------------------------------------------
+    def log_begin(self, text: str, by: str) -> None:
+        now = self.activity.open
+        if now is not None and now["by"] == "voice" and not (self.live_working or self.busy):
+            self.activity.drop()  # talk that Echo did not act on
+        self.activity.begin(text, by)
+
+    async def log_end(self, ok: bool, result: str = "") -> None:
+        if self.activity.end(ok, result or ("Done." if ok else "Stopped.")) is not None:
+            await self.panel_changed("activity")
+
+    async def panel_changed(self, tab: str) -> None:
+        await self.broadcast({"type": "panel.changed", "tab": tab})
+
     async def publish_status(self) -> None:
         await self.broadcast(self.status())
         try:
@@ -345,6 +362,8 @@ class Hub:
             for f in ("text", "summary", "detail", "note"):
                 if NOT_FOR_ME in str(ev.get(f, "")):
                     ev[f] = "I didn't find a task in that." if typed else ""
+            if not typed:
+                self.activity.drop()
             if self.live_working and not typed:
                 await self.end_live_task()
             if ev.get("ev") in ("say", "transcript") and not ev.get("text"):
@@ -394,6 +413,7 @@ class Hub:
                     raw_summary = _short_done_summary(raw_summary, self._last_task_text)
                 await self.broadcast({"type": "task.done", "id": tid, "ok": state == "done",
                                       "summary": raw_summary})
+                await self.log_end(state == "done", raw_summary)
                 self.last_say = ""
                 self.task_id = None
             await self.publish_status()
@@ -501,6 +521,8 @@ class Hub:
                 sc = classify_self_control(text)
                 if sc is not None:
                     await self._apply_self_control(sc)
+                elif text.strip():
+                    self.log_begin(text, "voice")
             if role == "agent" and text.strip():
                 await self.end_live_task(ok=ev.get("ok") is not False, summary=text[:300])
                 self._quiet_hold(180.0 if text.rstrip().endswith("?") else 20.0)  # time to answer it
@@ -520,6 +542,7 @@ class Hub:
                 await self.broadcast(ask_msg)
         elif kind == "stopped":
             self.last_say = ""
+            await self.log_end(False)
             if tid:
                 await self.broadcast({"type": "task.done", "id": tid, "ok": False, "summary": "Stopped on the PC"})
                 self.task_id = None
@@ -531,6 +554,8 @@ class Hub:
             await self.publish_status()
         elif kind == "error":
             await self.broadcast({"type": "error", "message": str(ev.get("message", ""))[:300]})
+            if "brain stopped" in str(ev.get("message", "")):
+                await self.log_end(False, "Echo's brain stopped, so this did not finish.")
 
     async def check_voice(self, tries: int = 30) -> None:
         """Live just came on: when Echo cannot hear or speak, say what is wrong and how to fix it."""
@@ -558,12 +583,14 @@ class Hub:
         if self.ff is None or self.busy:
             return
         tid = "pc-" + uuid.uuid4().hex[:8]
+        self.log_begin(text, "pc")
         if await self.start_typed(tid, text):
             return
         self.task_id = tid
         await asyncio.to_thread(self.local_model.start, False)
         if not await self.ff.send({"op": "task", "text": text}):
             log.warning("Freefall is not ready: task from the tray dropped")
+            await self.log_end(False, "Echo was not ready yet.")
             return
         self.ff.task_running = True
         log.info("Task %s started from the tray (%d chars)", tid, len(text))
@@ -761,11 +788,13 @@ class Hub:
             await c.send({"type": "note", "text": f"I'm still getting ready ({fr.message()['pct'] or 0}%). Ask me again when I'm done."})
             return
         self._last_task_text = text
+        self.log_begin(text, "pc" if c.local else "phone")
         if self.ff is not None and self.ff.live and len(text) <= 4000:
             # Echo: with Live on, typing goes to the same live model as speech
             # (Skydive: one model that watches the screen, typed or spoken).
             if not await self.ff.send({"op": "live_text", "text": text}):
                 await c.send({"type": "error", "message": "Freefall is not ready yet"})
+                await self.log_end(False, "Echo was not ready yet.")
                 return
             log.info("Typed request sent to Live (%d chars)", len(text))
             self._typed_tid = tid
@@ -779,6 +808,7 @@ class Hub:
             await asyncio.to_thread(self.local_model.start, False)  # clicks need it, Live or not
             if not await self.ff.send({"op": "task", "text": text}):
                 await c.send({"type": "error", "message": "Freefall is not ready yet"})
+                await self.log_end(False, "Echo was not ready yet.")
                 return
             self.ff.task_running = True
             log.info("Task %s started (Freefall, %d chars)", tid, len(text))
@@ -820,6 +850,7 @@ class Hub:
                         "ok": False,
                         "summary": "Paused task expired",
                     })
+                    await self.log_end(False, "Paused for too long.")
                     self.task_id = None
             except asyncio.CancelledError:
                 pass
@@ -976,6 +1007,8 @@ class Hub:
                         await c.send({"type": "error", "message": "Freefall is not ready yet"})
                 elif kind == "status":
                     await c.send(self.status())
+                elif await panel.handle(self, c, str(kind), msg):
+                    pass
                 elif c.local and kind in LOCAL_KINDS:
                     await self.local_request(c, kind, msg)
                 else:
@@ -1040,6 +1073,7 @@ class Hub:
             self.live_working = False
             await self.broadcast_local({"type": "task.done", "id": "live", "ok": ok, "summary": ""})
             self._quiet_hold(20.0)
+        await self.log_end(ok, summary)
         await self.typed_done(ok=ok, summary=summary)
 
     def settings_msg(self) -> dict:

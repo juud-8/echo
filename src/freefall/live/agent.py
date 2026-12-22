@@ -28,7 +28,7 @@ from typing import Any
 import httpx
 from PIL import Image, ImageChops
 
-from .. import draw
+from .. import draw, spending
 from ..audio.utterance import is_stop
 from ..capture.ring import shows_after
 from ..commands import (POINTER, VERB_ALIASES, Command, Rejected, _unquote, element_dialog, element_name, element_names,
@@ -2009,6 +2009,13 @@ class LiveAgent:
             self.schedule_nudge()
         elif ev.kind == "usage" and ev.usage:
             self.metrics.usage.add(ev.usage)
+            now, last = s.clock.now(), getattr(self, "_billed_t", self.metrics.started_t)
+            self._billed_t = now
+            try:
+                spending.live(getattr(self.backend, "model", ""), ev.usage, (now - last) / 60)
+            except spending.LimitReached as exc:
+                await s.emit("live.state", on=False, provider=self.backend.name, error=str(exc))
+                asyncio.create_task(s.live_stop(notify=False))
         elif ev.kind == "error":
             self.metrics.errors.append(ev.text[:200])
 

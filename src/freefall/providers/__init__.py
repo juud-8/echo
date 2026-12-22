@@ -69,4 +69,6 @@ def get_provider(spec: str, config: Config | None = None) -> Provider:
     except ModuleNotFoundError as exc:
         raise ConfigError(f"provider {vendor!r} is not available in this build ({exc.name})") from exc
     extra = {"vendor": vendor} if mod_name == "openai_compatible" else {}
-    return instantiate(module, "Provider", model, config, **extra)
+    from ..spending import metered
+
+    return metered(instantiate(module, "Provider", model, config, **extra))  # Echo: cost and daily limit

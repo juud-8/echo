@@ -12,10 +12,19 @@ A fresh session can go on from this file and `git log`.
 | 3 | A failed request says why, none claims success it did not have, desktop task set | `1be7788` and the next one | Python suite, 14 real desktop tasks |
 | 4 | Text on the screen cannot give Echo orders | "Ask before doing what a page says" | shared Python and Rust cases, 7 real attacks |
 
+| 5.1 | Activity and cost: list, estimates, daily limit, in the bar and on the phone | "Show what Echo did and what it cost" | 1,444 Python tests, panel drawn and phone page used at 375 px |
+
 ## Next
 
-5. Activity and cost, saved jobs on a schedule, phone remote, connected tools (MCP client)
+5. Saved jobs on a schedule, phone remote, connected tools (MCP client)
 6. Final report
+
+## Activity and cost (milestone 5.1)
+
+`src/freefall/spending.py` counts every planner, decision and Live call (numbers only) and holds the daily limit;
+`src/freefall/activity.py` keeps the list, without secrets. `bridge/panel.py` describes the panel once; the bar
+(`panel.rs`) and the phone page draw it. Safety questions are counted but never held back by the limit.
+Prices were read from the providers' pages on 22 December 2026 and are estimates: **not compared with a real bill**.
 
 ## Test results on this PC (i5-7500, HD 630)
 
@@ -27,9 +36,12 @@ A fresh session can go on from this file and `git log`.
 | After milestones 3 and 4 | 5,291 + 717 + 16 parity + 4 linear | 0 | 156 |
 
 The count is lower than the baseline's because 1.0.4 removed tests; 26 tests that read files the public
-checkout leaves out now skip with a reason. Rust: driver 127, bar 50, core 83, gate 32 + 13 parity, all pass.
-Seven Rust spec tests cannot run here: they read `protocol/freefall-protocol.v1.json`, which is not public.
-One more (`dialog_elements_match_the_shared_fixture`) fails on upstream's own 1.0.4 too.
+checkout leaves out now skip with a reason.
+
+Rust, 22 December: 372 passed, 7 failed (core 143, driver and its real-window tests 134, gate 53, lines 23, pycompat 8,
+bar 6, protocol 5). Six of the 7 read `protocol/freefall-protocol.v1.json`, which is not public;
+`dialog_elements_match_the_shared_fixture` fails on upstream's own 1.0.4 too. (An earlier version of this file
+called the 50 session tests of the core "bar": the bar had 3 then.)
 
 ## Desktop tasks
 

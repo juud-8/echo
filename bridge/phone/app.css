@@ -42,6 +42,30 @@ input::placeholder{color:var(--dim)}
 #mic{padding:0;width:44px;flex:none;display:grid;place-items:center}
 #mic svg{width:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 #mic[aria-pressed=true]{background:var(--stop);border-color:var(--stop);color:#2a0803}
+#panel{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--bg);
+ padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.bar{display:flex;align-items:center;gap:8px;padding:8px 16px}
+.bar:empty{display:none}
+#tabs{display:flex;gap:4px;flex:1;min-width:0;overflow-x:auto}
+#tabs button{border-color:transparent;background:none;color:var(--dim);padding:0 12px;white-space:nowrap}
+#tabs [aria-current]{background:var(--panel);color:var(--text);font-weight:600}
+#panelBody{flex:1;min-height:0;overflow-y:auto;padding:8px 16px 16px}
+#panelHead{margin:0;font-size:20px;line-height:1.3;outline:none}
+#panelHead.alert{color:#ffc766}
+#panelNote{margin:4px 0 0;color:var(--dim);font-size:14px}
+#chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px}
+#chips span{color:var(--dim);font-size:15px;margin-right:4px}
+#chips button{border-radius:22px}
+#rows{list-style:none;margin:16px 0 0;padding:0}
+#rows li{position:relative;padding:12px 0 12px 20px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+#rows li::before{content:"";position:absolute;left:2px;top:20px;width:8px;height:8px;border-radius:50%;background:var(--dim)}
+#rows .ok::before{background:#7fdc9c}#rows .bad::before{background:var(--stop)}#rows .wait::before{background:#ffc766}
+#rows p{margin:2px 0 0;color:#c3ccd5;font-size:15px}
+#rows small{display:block;margin-top:2px;color:var(--dim);font-size:13px}
+#rows .row{margin-top:10px}#rows .row button{flex:none}
+#panelEmpty{color:var(--dim)}
+#panelButtons{justify-content:flex-end;border-top:1px solid var(--line)}
+.sure{border-color:var(--stop);color:var(--stop)}
 #pair{position:fixed;inset:0;display:grid;place-items:center;padding:24px;background:var(--bg)}
 #pairForm{display:flex;flex-direction:column;gap:12px;width:100%;max-width:360px}
 #pairForm h1{margin:0;font-size:24px}#pairForm p{margin:0;color:var(--dim)}

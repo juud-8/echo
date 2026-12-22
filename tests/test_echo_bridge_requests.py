@@ -26,17 +26,18 @@ class Caller:
 
 
 @pytest.fixture
-def hub(monkeypatch):
+def hub(monkeypatch, tmp_path):
     h = bridge.Hub.__new__(bridge.Hub)
     h.clients, h.started = [], []
     h.task_id = h.task = None
     h.live_working = h.paused = False
     h._live_idle = None
     h.last_say = ""
+    h.activity = bridge.panel.activity.Activity(tmp_path / "activity")
     h.local_model = SimpleNamespace(start=lambda *a: None)
 
     class Brain:
-        live, quiet, task_running = True, False, False
+        live, quiet, task_running, voice, recording = True, False, False, False, False
 
         async def send(self, op):
             h.started.append(op["text"])
@@ -121,3 +122,90 @@ def test_health_does_not_name_the_pc(hub):
     body = json.loads(reply.body)
     assert body["ok"] is True and body["version"] == bridge.VERSION
     assert socket.gethostname().lower() not in reply.body.decode().lower()
+
+
+# ---------------------------------------------------------------- the activity list (2026-12-22)
+
+def panel_of(hub, caller, *messages):
+    async def go():
+        for m in messages:
+            assert await bridge.panel.handle(hub, caller, m["type"], m)
+
+    asyncio.run(go())
+    return next(m for m in reversed(caller.sent) if m["type"] == "panel")
+
+
+def hears(hub, *events):
+    async def go():
+        for ev in events:
+            await hub.on_ff_event(ev)
+
+    asyncio.run(go())
+
+
+def test_a_request_shows_up_with_how_it_went_and_where_it_came_from(hub):
+    phone = Caller()
+    hub.clients.append(phone)
+    ask(hub, phone, ("a", "Open my calendar"))
+    hears(hub, {"ev": "transcript", "role": "user", "text": "Open my calendar"},  # the brain says it back
+          {"ev": "transcript", "role": "agent", "text": "Your calendar is open."})
+    assert {"type": "panel.changed", "tab": "activity"} in phone.sent
+    ask(hub, Caller(local=True), ("b", "Open the garage"))
+    hears(hub, {"ev": "transcript", "role": "agent", "text": "I can't open the garage.", "ok": False})
+    rows = panel_of(hub, phone, {"type": "panel.get", "tab": "activity"})["rows"]
+    assert [(r["text"], r["sub"], r["tone"]) for r in rows] == [
+        ("Open the garage", "I can't open the garage.", "bad"), ("Open my calendar", "Your calendar is open.", "ok")]
+    assert "from your phone" in rows[1]["about"] and "from your phone" not in rows[0]["about"]
+
+
+def test_talk_that_is_not_for_echo_is_not_kept(hub):
+    hears(hub, {"ev": "transcript", "role": "user", "text": "She told me about her surgery"},
+          {"ev": "transcript", "role": "user", "text": "and then we had lunch"},
+          {"ev": "transcript", "role": "agent", "text": bridge.NOT_FOR_ME})
+    assert hub.activity.open is None and hub.activity.rows() == [] and not hub.activity.path.exists()
+
+
+def test_a_stopped_request_says_so(hub):
+    ask(hub, Caller(), ("a", "Rename all my files"))
+    hears(hub, {"ev": "stopped"})
+    assert [(r["ok"], r["result"]) for r in hub.activity.rows()] == [(False, "Stopped.")]
+
+
+def test_the_limit_and_the_clear_button_work_from_the_panel(hub):
+    me = Caller()
+    hub.clients.append(me)
+    ask(hub, Caller(), ("a", "Open Notepad"))
+    hears(hub, {"ev": "transcript", "role": "agent", "text": "Done."})
+    shown = panel_of(hub, me, {"type": "panel.get", "tab": "activity"})
+    assert [c["label"] for c in shown["chips"]["options"] if c["on"]] == ["Off"]
+    one = next(c for c in shown["chips"]["options"] if c["label"] == "$1")
+    shown = panel_of(hub, me, one["send"], {"type": "panel.get"})
+    assert [c["label"] for c in shown["chips"]["options"] if c["on"]] == ["$1"] and "of $1.00" in shown["head"]
+    assert bridge.panel.spending.limit(hub.activity.folder) == 1.0
+    shown = panel_of(hub, me, shown["buttons"][0]["send"], {"type": "panel.get"})
+    assert shown["rows"] == [] and shown["empty"] and not shown["buttons"]
+    assert bridge.panel.spending.limit(hub.activity.folder) == 1.0  # clearing the list does not lift the limit
+
+
+@pytest.mark.parametrize("usd", [-1, "5", None, True, float("nan"), 10**6])
+def test_a_senseless_limit_is_refused(hub, usd):
+    me = Caller()
+    asyncio.run(bridge.panel.handle(hub, me, "limit.set", {"type": "limit.set", "usd": usd}))
+    assert me.sent[0]["type"] == "error" and bridge.panel.spending.limit(hub.activity.folder) is None
+
+
+def test_over_the_limit_the_panel_says_that_echo_is_paused(hub):
+    spending, d = bridge.panel.spending, hub.activity.folder
+    spending.set_limit(0.5, d)
+    spending._file(d, bridge.time.time()).write_text(json.dumps({"t": bridge.time.time(), "model": "x", "usd": 0.51}) + "\n")
+    shown = panel_of(hub, Caller(), {"type": "panel.get"})
+    assert shown["alert"] and shown["head"].startswith("Paused") and "$0.51" in shown["head"]
+
+
+def test_the_installer_takes_every_file_the_bridge_needs():
+    root = Path(bridge.__file__).parent
+    copied = (root.parent / "installer" / "build_installer.ps1").read_text(encoding="utf-8-sig")
+    ours = {p.stem for p in root.glob("*.py") if not p.stem.startswith("test_")}
+    imported = {line.split()[1] for p in root.glob("*.py") if not p.stem.startswith("test_")
+                for line in p.read_text(encoding="utf-8").splitlines() if line.strip().startswith(("import ", "from "))} & ours
+    assert {f"{m}.py" for m in imported} <= {w.strip('",)( ') for w in copied.split()}

@@ -52,6 +52,7 @@ pub enum Act {
     /// The key typed in the menu is ready: the bar takes it with `take_key`.
     KeySave,
     Tour,
+    Activity,
 }
 
 /// A key typed into the menu, waiting for the bar to send it (env name, key).
@@ -85,7 +86,7 @@ impl Act {
         use Act::*;
         [
             Stop, Live, Voice, Haiku, Luna, Deep, Autostart, Update, Hide, Quit, OpenPlanner, OpenKeys,
-            KeyAnthropic, KeyOpenai, KeyDeepseek, KeyGemini, KeySave, Tour,
+            KeyAnthropic, KeyOpenai, KeyDeepseek, KeyGemini, KeySave, Tour, Activity,
         ]
             .into_iter()
             .find(|a| *a as usize == n)
@@ -169,6 +170,7 @@ fn label(a: Act, s: &State) -> (&'static str, Option<&'static str>) {
         Act::Hide => ("Hide", None),
         Act::Quit => ("Quit Echo", None),
         Act::Tour => ("How to use Echo", None),
+        Act::Activity => ("Activity and cost", None),
         Act::OpenPlanner => ("Planner", Some(PLANNERS[(s.model as usize).min(2)].1)),
         Act::OpenKeys => ("API keys", None),
         Act::KeySave => ("Save", None),
@@ -234,7 +236,7 @@ fn build(state: &State, open: Option<Act>, editing: Option<Act>) -> Vec<Row> {
             }
         }
     }
-    rows.extend([Row::Line, Row::Plain(Act::Tour), Row::Plain(Act::Update), Row::Plain(Act::Hide), Row::Plain(Act::Quit)]);
+    rows.extend([Row::Line, Row::Plain(Act::Activity), Row::Plain(Act::Tour), Row::Plain(Act::Update), Row::Plain(Act::Hide), Row::Plain(Act::Quit)]);
     rows
 }
 
