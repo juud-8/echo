@@ -88,6 +88,17 @@ BLIP_MAX_WAIT_S = 5.0
 _HTTP_STATUS = re.compile(r"\bHTTP (\d{3})\b")
 
 
+class ModelRefused(ProviderError):
+    """The model's safety system declined the request (Claude: HTTP 200 with
+    stop_reason "refusal"). What it wrote before that is incomplete, and the
+    same request is usually declined again, so nothing runs or retries it."""
+
+    def __init__(self, vendor: str, category: str | None = None):
+        super().__init__(f"{vendor} declined this request" + (f" ({category})" if category else ""))
+        self.vendor = vendor
+        self.category = category
+
+
 def parse_retry_after(value: str | None) -> float | None:
     """Retry-After in seconds (the delta form; an HTTP date is ignored)."""
     try:
@@ -177,6 +188,37 @@ def next_step(exc: BaseException) -> str | None:
         if _network(e):
             return "Check your connection or proxy, then try again."
     return None
+
+
+# What the user calls each planner, and where its account is.
+_PLANNER_NAMES = {"anthropic": "Claude", "openai": "OpenAI", "deepseek": "DeepSeek", "gemini": "Gemini"}
+_OUT_OF_CREDIT = ("credit balance", "insufficient_quota", "insufficient balance", "exceeded your current quota")
+
+
+def plain_failure(exc: BaseException, provider_name: str = "") -> tuple[str, bool]:
+    """A failed planner call as one sentence for the person using Echo, and
+    whether trying again right away can help."""
+    name = _PLANNER_NAMES.get(provider_name.split(":", 1)[0], "the planner")
+    cap = name[:1].upper() + name[1:]
+    for e in _chain(exc):
+        if isinstance(e, ModelRefused):
+            return f"{cap} declined this request, so I stopped. Try asking in other words.", False
+        status, text = _status(e), str(e).lower() if isinstance(e, ProviderError) else ""
+        if status == 402 or any(s in text for s in _OUT_OF_CREDIT):
+            return f"Your {name} account is out of credit. Add some on its billing page, then ask me again.", False
+        if text.startswith("no ") and "api key" in text:
+            return f"I need an API key for {name}. Right-click the cloud and choose API keys.", False
+        if status in (401, 403):
+            return f"{cap} did not accept the API key. Right-click the cloud and choose API keys to enter it again.", False
+        if status == 404:
+            return f"{cap} does not offer the chosen model. Right-click the cloud and pick another planner.", False
+        if status == 429:
+            return f"{cap} is getting too many requests. Wait a minute, then ask me again.", True
+        if status in BLIP_STATUS or _overloaded(e):
+            return f"{cap} is busy right now. Ask me again in a minute.", True
+        if _network(e):
+            return f"I can't reach {name}. Check your internet connection, then ask me again.", True
+    return f"{cap} sent an answer I could not use ({type(exc).__name__}). Ask me again.", True
 
 
 def unreadable_reply(exc: BaseException) -> bool:

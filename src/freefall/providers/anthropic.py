@@ -6,7 +6,7 @@ import os
 from typing import AsyncIterator, Sequence
 
 from ._http import sse_json
-from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
+from .base import Frame, Message, ModelRefused, ProviderError, StreamTiming, ToolSpec
 
 API_VERSION = "2023-06-01"
 
@@ -111,8 +111,15 @@ class AnthropicProvider:
                 self.timing.cache_creation_tokens = usage.get("cache_creation_input_tokens")
             elif kind == "message_delta":
                 self.timing.output_tokens = ev.get("usage", {}).get("output_tokens")
-                if (ev.get("delta") or {}).get("stop_reason") == "max_tokens":
+                delta = ev.get("delta") or {}
+                stop = delta.get("stop_reason")
+                if stop in ("max_tokens", "model_context_window_exceeded"):
                     self.timing.truncated = True
+                elif stop == "refusal":
+                    # HTTP 200 all the same. Text that came before it is
+                    # incomplete and must not be acted on.
+                    self.timing.mark_done()
+                    raise ModelRefused("Claude", (delta.get("stop_details") or {}).get("category"))
             elif kind == "error":
                 raise ProviderError(f"Anthropic error: {ev.get('error', {}).get('type', 'unknown')}")
             elif kind == "message_stop":

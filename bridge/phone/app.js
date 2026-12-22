@@ -22,6 +22,11 @@ const send = (m) => {
 };
 function say(text, cls) {
   if (!text) return;
+  const last = $("log").lastElementChild;
+  if (last && last.textContent === text && cls !== "me") {  // the reply, and then the end of its task
+    if (cls) last.className = cls;
+    return;
+  }
   const p = document.createElement("p");
   p.textContent = text; p.className = cls || "";
   $("log").append(p);

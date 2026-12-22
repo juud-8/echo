@@ -76,6 +76,7 @@ class LiveEvent:
     audio: bytes = b""
     active: bool = False
     usage: Usage | None = None
+    ok: bool = True  # a whole reply (transcript_out, final) that says something did not work: False
 
 
 class LiveBackend(Protocol):

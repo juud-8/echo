@@ -2325,6 +2325,44 @@ mod tests {
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
     }
 
+    /// What one idle frame costs, whole and by part (run with --release --ignored --nocapture).
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn time_the_idle_cloud() {
+        let _ = freefall_windows::win::init();
+        let b = Bar { link_state: LinkState::Up, ..Default::default() };
+        for k in [1.0f32, 1.5] {
+            let (w, h, _) = compose(&b, k, None).unwrap();
+            let (wi, hi) = (w.ceil() as i32, h.ceil() as i32);
+            for soft in [true, false] {
+                let made = Instant::now();
+                let mut s = if soft { Surface::new_software(wi, hi) } else { Surface::new(wi, hi) }.unwrap();
+                let made = made.elapsed();
+                let mut time = |name: &str, f: &mut dyn FnMut(&Pen)| {
+                    let mut ms: Vec<f64> = (0..60)
+                        .map(|_| {
+                            let t = Instant::now();
+                            s.draw(|pen| {
+                                f(pen);
+                                Ok(())
+                            })
+                            .unwrap();
+                            t.elapsed().as_secs_f64() * 1000.0
+                        })
+                        .collect();
+                    ms.sort_by(f64::total_cmp);
+                    println!("k={k} {wi}x{hi} software={soft} {name}: median {:.2} ms, worst {:.2}", ms[30], ms[59]);
+                };
+                time("empty", &mut |_| {});
+                time("cloud", &mut |pen| orb(pen, w / 2.0, h / 2.0, 27.0 * k, Mood::Idle, 1.0, 1.0, false, 0.0, 0.0));
+                time("whole", &mut |pen| {
+                    compose(&b, k, Some(pen)).unwrap();
+                });
+                println!("k={k} software={soft} surface made in {made:?}");
+            }
+        }
+    }
+
     /// Frames of the update card (ECHO_UPD_PREVIEWS): each phase over time.
     #[test]
     #[ignore]

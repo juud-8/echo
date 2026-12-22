@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any
 
+import httpx
 from PIL import Image, ImageChops
 
 from .. import draw
@@ -36,6 +37,7 @@ from ..decide.base import Question
 from ..decide.local import BACKS_OUT, normalize, risky, strip_marks
 from ..early_start import SpeculativeState, classify_command, final_confirms_partial, is_complete_clause
 from ..elements import _clean_text
+from ..providers.base import ModelRefused, ProviderError, blip_delay, plain_failure
 from ..types import Frame, ToolSpec
 from . import minicpm, omnistream, screen_stream
 from .base import PER_MINUTE, LiveBackend, LiveEvent, Usage
@@ -1931,6 +1933,10 @@ class LiveAgent:
         elif ev.kind == "transcript_out":
             if self.heard_stop:
                 return
+            if ev.final:  # a whole reply, not a piece of one
+                self.trace.append({"t": round(s.clock.now(), 3), "agent": ev.text[-200:]})
+                await s.emit("live.transcript", role="agent", text=ev.text[-400:], final=True, **({} if ev.ok else {"ok": False}))
+                return
             self.agent_text += ev.text
             await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=False)
         elif ev.kind == "audio_out":
@@ -2393,8 +2399,10 @@ class LiveAgent:
 
         trace: list[dict] = []
 
-        def result(summary: str, ok: bool = False) -> dict:
+        def result(summary: str, ok: bool = False, final: bool = False) -> dict:
             out = {"ok": ok, "steps": len(trace), "summary": summary, "trace": trace}
+            if final:  # the summary is for the user as it is, and trying again would not help
+                out["final"] = True
             if any((step.get("effect") or {}).get("changed") is False for step in trace):
                 out["feedback"] = NO_EFFECT
             return self._with_tips(out)
@@ -2495,6 +2503,8 @@ class LiveAgent:
         except TypeError:
             async for chunk in cloud.stream(msgs, images=images, max_tokens=220):
                 answer_chunks.append(chunk)
+        except (ProviderError, httpx.HTTPError) as exc:
+            return result(plain_failure(exc, getattr(cloud, "name", ""))[0], final=True)
         answer = " ".join("".join(answer_chunks).split()).strip()
         ms = round((time.monotonic() - t0) * 1000)
         q_entry = {
@@ -2572,6 +2582,7 @@ class LiveAgent:
             last_refused_lines: list[str] = []
             repeats = 0
             stream = None
+            stream_ran_lines: list[str] = []
             plan_after = 0  # ring seq once the last actions settled: plan on a screen after it
             preopened_lookup = False
             preopened_any = False
@@ -2869,7 +2880,7 @@ class LiveAgent:
                         t_llm = time.monotonic()
                         entry["pre_ms"] = round((t_llm - started) * 1000)
                         stream_exec_used = False
-                        stream_ran_lines: list[str] = []
+                        stream_ran_lines = []
                         stream_exec_out: dict | None = None
                         stream_aborted = False
                         stream_after_seq = ring.seq
@@ -3025,6 +3036,10 @@ class LiveAgent:
                                                     on_line=_on_stream_line,
                                                     stop_event=stream_abort,
                                                 )
+                                            except ModelRefused:
+                                                while not line_q.empty():  # written before it was declined
+                                                    line_q.get_nowait()
+                                                raise
                                             finally:
                                                 line_q.put_nowait(None)
 
@@ -3508,7 +3523,14 @@ class LiveAgent:
                     except Exception as exc:
                         failures += 1
                         entry["error"] = f"{type(exc).__name__}: {exc}"[:160]
-                        if failures >= 4:
+                        if isinstance(exc, (ProviderError, httpx.HTTPError)):
+                            why, again = plain_failure(exc, getattr(cloud, "name", ""))
+                            if not again or failures >= 4:
+                                if stream_ran_lines or step > 1:
+                                    why = why.replace(", so I stopped.", " part way, so I stopped.")
+                                return result(why, final=True)
+                            await asyncio.sleep((blip_delay(exc) or 0) * failures)
+                        elif failures >= 4:
                             return result(f"Planner step failed ({type(exc).__name__})")
                     finally:
                         end_t = time.monotonic()
@@ -4979,17 +5001,19 @@ class LiveAgent:
             if getattr(self, "app_maps", None) is not None and getattr(self.resolver, "last_cands", None):
                 await asyncio.to_thread(self.app_maps.observe_uia, self._app(), list(self.resolver.last_cands))
         summary = (summary or "").strip()[:400]
+        says_results = getattr(self.backend, "says_results", False)
         self.trace.append({"t": round(self.s.clock.now(), 3), "done": summary})
         if unverified:
             # Echo: the user (often not watching the
             # PC) must hear that it may not have worked.
             self.trace.append({"t": round(self.s.clock.now(), 3), "unverified": True})
-            await self.s.emit("live.transcript", role="agent",
-                              text="Not confirmed: " + (summary or "I could not see the result on screen."), final=True)
+            if not says_results:
+                await self.s.emit("live.transcript", role="agent",
+                                  text="Not confirmed: " + (summary or "I could not see the result on screen."), final=True)
             return {"ok": True, "unverified": True,
                     "note": "The screen still does not show the result. Tell the user now, in one short sentence, "
                             "that you could not confirm it worked and what you see instead. Do not say it is done."}
-        if summary and not self.agent_text.strip():  # its spoken words show already
+        if summary and not says_results and not self.agent_text.strip():  # its spoken words show already
             await self.s.emit("live.transcript", role="agent", text=summary, final=True)
         return {"ok": True}
 

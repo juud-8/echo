@@ -212,6 +212,7 @@ class LocalLiveBackend:
 
     # Echo: a question in a reply while working does not stop the task.
     keeps_working_on_questions = True
+    says_results = True  # it says how the request ended itself: `done` need not say it as well
 
     def __init__(self, model: str = "owl", stt=None, tts=None, interpreter=None, *, early_start: bool = True):
         self.model = model or "owl"
@@ -551,7 +552,7 @@ class LocalLiveBackend:
                 if mode == "instant" and ok:
                     await self._say("Done.")
                 elif mode == "instant":
-                    await self._say("I couldn't confirm the first action.")
+                    await self._say("I couldn't confirm the first action.", ok=False)
                 elif mode == "operate" and ok:
                     self._summary = summary if summary and summary != "Done" else ""
                     await self._call("done", {"summary": self._summary or text})
@@ -573,11 +574,11 @@ class LocalLiveBackend:
                             await done_ev.wait()
                     except TimeoutError:
                         await self._cancel_speculative()
-                        await self._say("I couldn't confirm the first action.")
+                        await self._say("I couldn't confirm the first action.", ok=False)
                         return
                 if not self._spec_ok:
                     self._clear_spec()
-                    await self._say("I couldn't confirm the first action.")
+                    await self._say("I couldn't confirm the first action.", ok=False)
                     return
                 ran = "; ".join(spec.ran_lines) if (spec and spec.ran_lines) else clause
                 self._clear_spec()
@@ -831,12 +832,14 @@ class LocalLiveBackend:
             await self._q.put(LiveEvent("turn_complete"))
             return
 
-    async def _say(self, text: str, done: bool = True) -> None:
-        """Speak; done=False for a remark while the task goes on."""
+    async def _say(self, text: str, done: bool = True, ok: bool = True) -> None:
+        """Speak; done=False for a remark while the task goes on, ok=False when the request did not work."""
         if done:
             self._busy = False
-        await self._q.put(LiveEvent("transcript_out", text=text))
-        if self.tts is not None and not getattr(self, "_muted", False):
+        # The whole text at once: making the voice takes seconds, and the next request must not get this text.
+        await self._q.put(LiveEvent("transcript_out", text=text, final=True, ok=ok))
+        # A typed request has no listener: no voice is made for it.
+        if self.tts is not None and not getattr(self, "_muted", False) and getattr(self.host, "speak", True):
             try:
                 for part in _spoken_parts(text):
                     pcm = await self.tts(part)
@@ -916,16 +919,18 @@ class LocalLiveBackend:
             elif result.get("error") == "stopped by the user":
                 self._busy = False
                 return
+            elif result.get("final"):  # the planner declined, or its account or connection is the problem
+                await self._say(summary, ok=False)
             elif self._tries < RETRIES and not summary.startswith("Impossible"):
                 self._tries += 1
                 await self._call("operate", {"goal": f"{self._goal}\n(Last try stopped: {summary[:160]}. Continue from the current screen.)"})
             else:
-                await self._say(f"I couldn't finish that: {summary[:200].rstrip('.') or 'it did not work'}.")
+                await self._say(f"I couldn't finish that: {summary[:200].rstrip('.') or 'it did not work'}.", ok=False)
         elif phase == "done":
             if result.get("ok") and not result.get("unverified"):
                 await self._say(_short_done_reply(getattr(self, "_summary", ""), self._goal))
             elif result.get("ok"):
-                await self._say("I couldn't confirm whether it worked.")
+                await self._say("I couldn't confirm whether it worked.", ok=False)
             elif self._tries < (POPUP_RETRIES if result.get("popup") else RETRIES):
                 self._tries += 1
                 prev = f" You previously reported: {self._summary[:160]}." if getattr(self, "_summary", "") else ""
@@ -944,7 +949,7 @@ class LocalLiveBackend:
                     },
                 )
             else:
-                await self._say("I tried, but the screen does not show it done.")
+                await self._say("I tried, but the screen does not show it done.", ok=False)
 
     async def events(self) -> AsyncIterator[LiveEvent]:
         while not self._closed:

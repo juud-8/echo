@@ -40,7 +40,7 @@ The PC must be on, unlocked and running Echo. The page is reachable only from yo
 | GPT-6 Luna | `gpt-6-luna` | OpenAI |
 | DeepSeek V4.1 Flash | `deepseek-flash` | DeepSeek |
 
-Thinking is kept at its lowest: off on routine steps, `low` only to recover from a mistake (DeepSeek: always off).
+Every step thinks at the lowest setting, `low` (DeepSeek: off). With thinking off, tests on Windows pressed wrong buttons; `ECHO_PLAN_THINKING=adaptive_fast` turns it off for routine steps.
 
 ### Hardware & Requirements
 

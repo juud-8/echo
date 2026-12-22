@@ -65,6 +65,7 @@ log = logging.getLogger("echo")
 # so real use can improve Echo. API keys never pass through here (key.set is
 # never recorded), the mic level and voice audio are skipped.
 RECORD = os.environ.get("ECHO_RECORD") == "1"
+DOUBLE_TAP_S = 2.0  # the same request from a phone again within this is one request
 _HISTORY_SKIP = {"voice.level", "voice_out", "action.point"}
 
 
@@ -312,8 +313,7 @@ class Hub:
                    if ENGINE == "freefall" else None)
         self.last_say = ""
         self._last_task_text: str = ""
-        self._last_task_t: float = 0.0
-        self._last_task_ok: bool = False
+        self._last_sent: tuple[str, list[str], float] = ("", [], -1e9)
         self.on_status = lambda: None  # the tray icon refreshes itself here
         # Echo: the local computer-use model (Holo4) runs only around Live.
         self.local_model = LocalModel()
@@ -352,7 +352,7 @@ class Hub:
         # A spoken request, and no API key for the planner yet.
         if any(NEEDS_KEY in str(ev.get(f, "")) for f in ("text", "summary", "detail", "note")):
             await self.ask_for_key()
-            await self.end_live_task()
+            await self.end_live_task(ok=False)
             for f in ("text", "summary", "detail", "note"):
                 if NEEDS_KEY in str(ev.get(f, "")):
                     ev[f] = ""
@@ -391,11 +391,7 @@ class Hub:
                     note = ""
                 raw_summary = str(note or self.last_say or {"done": "Done."}.get(state, state.capitalize()))[:300]
                 if state == "done":
-                    self._last_task_ok = True
-                    self._last_task_t = time.monotonic()
                     raw_summary = _short_done_summary(raw_summary, self._last_task_text)
-                else:
-                    self._last_task_ok = False
                 await self.broadcast({"type": "task.done", "id": tid, "ok": state == "done",
                                       "summary": raw_summary})
                 self.last_say = ""
@@ -505,12 +501,8 @@ class Hub:
                 sc = classify_self_control(text)
                 if sc is not None:
                     await self._apply_self_control(sc)
-            if role == "agent" and text.strip() and self.live_working:
-                await self.end_live_task()
             if role == "agent" and text.strip():
-                self._last_task_ok = True
-                self._last_task_t = time.monotonic()
-                await self.typed_done(summary=text[:300])
+                await self.end_live_task(ok=ev.get("ok") is not False, summary=text[:300])
                 self._quiet_hold(180.0 if text.rstrip().endswith("?") else 20.0)  # time to answer it
             if role == "agent" and text.rstrip().endswith(("?", "\uff1f")):
                 ask_msg: dict = {"type": "ask", "id": tid, "text": text[:300]}
@@ -534,8 +526,7 @@ class Hub:
             self.live_phone = None
             if self.ff is not None:
                 self.ff.quiet = False
-            await self.end_live_task()
-            await self.typed_done(ok=False)
+            await self.end_live_task(ok=False)
             await self.broadcast({"type": "live.state", "on": False, "error": None})
             await self.publish_status()
         elif kind == "error":
@@ -709,21 +700,15 @@ class Hub:
         return False
 
     # --- tasks --------------------------------------------------------------
-    def _is_duplicate_task(self, text: str) -> bool:
-        """True when `text` is near-identical to an active or just-succeeded task."""
-        prev = getattr(self, "_last_task_text", "")
-        if not prev:
-            return False
-        age = time.monotonic() - getattr(self, "_last_task_t", 0.0)
-        if age > 15.0 or (not self.busy and not getattr(self, "_last_task_ok", False)):
-            return False
-        stop = {"please", "hey", "echo", "can", "could", "you", "the", "my", "a", "an"}
-        a = set(re.findall(r"[a-z0-9]+", prev.lower())) - stop
-        b = set(re.findall(r"[a-z0-9]+", text.lower())) - stop
-        if not a or not b:
-            return prev.strip().lower() == text.strip().lower()
-        overlap = len(a & b) / max(len(a), len(b))
-        return overlap >= 0.70
+    def _is_duplicate_task(self, tid: str, text: str) -> bool:
+        """The phone sent one request twice: the same id again, or the same words
+        within a moment. Similar words are not enough: "move photo 2" right
+        after "move photo 1" is a new request."""
+        polite = {"please", "hey", "echo", "can", "could", "you"}
+        words = [w for w in re.findall(r"\w+", text.casefold()) if w not in polite] or [text]
+        last_id, last_words, t = getattr(self, "_last_sent", ("", [], -1e9))
+        self._last_sent = (tid, words, time.monotonic())
+        return tid == last_id or (words == last_words and time.monotonic() - t < DOUBLE_TAP_S)
 
     async def _apply_self_control(self, action: str) -> None:
         if action in ("hide_bar", "show_bar"):
@@ -764,11 +749,9 @@ class Hub:
                           .replace("an DeepSeek", "a DeepSeek")})
             await c.send({"type": "key.needed", "name": need})
             return
-        if not c.local and self._is_duplicate_task(text):  # a phone can send twice; asking again on the PC means it
-            log.info("Ignoring duplicate task.start %s (%r)", tid, text[:80])
-            if not self.busy:
-                await c.send({"type": "task.done", "id": tid, "ok": True, "summary": "Done."})
-            return
+        if not c.local and self._is_duplicate_task(tid, text):  # a phone can send twice; asking again on the PC means it
+            log.info("Ignoring task.start %s: sent twice (%d chars)", tid, len(text))
+            return  # the first one answers
         if self.busy:
             await c.send({"type": "error", "message": "busy"})
             return
@@ -778,8 +761,6 @@ class Hub:
             await c.send({"type": "note", "text": f"I'm still getting ready ({fr.message()['pct'] or 0}%). Ask me again when I'm done."})
             return
         self._last_task_text = text
-        self._last_task_t = time.monotonic()
-        self._last_task_ok = False
         if self.ff is not None and self.ff.live and len(text) <= 4000:
             # Echo: with Live on, typing goes to the same live model as speech
             # (Skydive: one model that watches the screen, typed or spoken).
@@ -855,7 +836,7 @@ class Hub:
             loop = asyncio.get_running_loop()
             loop.create_task(self.ff.send({"op": "stop"}))
             if self.live_working:
-                loop.create_task(self.end_live_task())
+                loop.create_task(self.end_live_task(ok=False, summary="Stopped."))
             return True
         if self.busy:
             log.info("Stopping task %s (%s)", self.task_id, reason)
@@ -943,7 +924,7 @@ class Hub:
                 elif kind == "task.start":
                     await self.start_task(c, msg)
                 elif kind == "task.stop":
-                    if not self.stop_task("task.stop from phone"):
+                    if not self.stop_task("Stop in the bar" if c.local else "Stop on the phone"):
                         await c.send({"type": "error", "message": "no task running"})
                 elif kind == "task.resume":
                     self.paused = False
@@ -1050,16 +1031,16 @@ class Hub:
                 await self.ff.restart()
             await self.broadcast_local(self.settings_msg())
 
-    async def end_live_task(self) -> None:
-        """A spoken (Live) task finished: the bar drops its Stop pill."""
+    async def end_live_task(self, ok: bool = True, summary: str = "") -> None:
+        """A request in Live finished: the bar drops its Stop pill, and whoever typed it hears how it went."""
         if self._live_idle is not None and self._live_idle is not asyncio.current_task():
             self._live_idle.cancel()
         self._live_idle = None
         if self.live_working:
             self.live_working = False
-            await self.broadcast_local({"type": "task.done", "id": "live", "ok": True, "summary": ""})
-            await self.typed_done()
+            await self.broadcast_local({"type": "task.done", "id": "live", "ok": ok, "summary": ""})
             self._quiet_hold(20.0)
+        await self.typed_done(ok=ok, summary=summary)
 
     def settings_msg(self) -> dict:
         fr = getattr(self, "first_run", None)
@@ -1193,7 +1174,8 @@ class Hub:
     def process_request(self, connection: ServerConnection, request: Request) -> Response | None:
         path = request.path.split("?", 1)[0]
         if path == "/health":
-            body = json.dumps({"ok": True, "name": socket.gethostname(), "version": VERSION}).encode()
+            # Anyone on the tailnet can read this: it says that Echo runs, not on which PC.
+            body = json.dumps({"ok": True, "app": "echo", "version": VERSION}).encode()
             return Response(200, "OK", Headers([("Content-Type", "application/json"),
                                                  ("Content-Length", str(len(body))),
                                                  ("Cache-Control", "no-store")]), body)

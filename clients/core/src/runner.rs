@@ -716,7 +716,7 @@ fn run_serve<T: Transport>(
                 } else {
                     "agent"
                 };
-                emit(json!({"ev": "transcript", "role": role, "text": t.text}));
+                emit(json!({"ev": "transcript", "role": role, "text": t.text, "ok": t.ok != Some(false)}));
             }
             _ => {}
         }

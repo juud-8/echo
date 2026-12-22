@@ -69,6 +69,8 @@ class Controls(unittest.TestCase):
             hub.publish_status = AsyncMock()
             hub._schedule_pause_expiry = lambda tid, ttl_s=600.0: bridge.Hub._schedule_pause_expiry(hub, tid, ttl_s)
             hub._cancel_pause_expiry = lambda: bridge.Hub._cancel_pause_expiry(hub)
+            hub.live_working = False
+            hub.end_live_task = AsyncMock()
 
             # (b) Agent question broadcasts both live.transcript and ask
             await bridge.Hub.on_ff_event(hub, {"ev": "transcript", "role": "agent", "text": "Save to Desktop or Documents?"})
@@ -108,27 +110,24 @@ class Controls(unittest.TestCase):
         async def run():
             hub = Mock(clients=set(), live_phone=None, task_id=None, busy=False, last_say="")
             hub._last_task_text = ""
-            hub._last_task_t = 0.0
-            hub._last_task_ok = False
-            hub._is_duplicate_task = lambda text: bridge.Hub._is_duplicate_task(hub, text)
+            hub._last_sent = ("", [], -1e9)
+            hub._is_duplicate_task = lambda tid, text: bridge.Hub._is_duplicate_task(hub, tid, text)
             hub.broadcast = AsyncMock()
             hub.publish_status = AsyncMock()
-            hub.ff = Mock(live=False, task_running=False)
+            hub.ff = Mock(live=True, task_running=False)  # a typed request goes to the live session
             hub.ff.send = AsyncMock(return_value=True)
-            c = Mock(send=AsyncMock())
+            hub.first_run = None  # a key is saved and the models are here
+            c = Mock(send=AsyncMock(), local=False)  # the phone
 
             # First task starts normally
             await bridge.Hub.start_task(hub, c, {"id": "t1", "text": "open Gmail"})
             self.assertEqual(hub.ff.send.await_count, 1)
 
-            # Complete it
-            hub._last_task_ok = True
-            hub.busy = False
-
-            # Near-identical duplicate within 15s is suppressed and acked Done.
+            # The same request again at once is one request. Echo does not answer "Done." to the
+            # second one: it did nothing for it (tests/test_echo_bridge_requests.py).
             await bridge.Hub.start_task(hub, c, {"id": "t2", "text": "open Gmail please"})
             self.assertEqual(hub.ff.send.await_count, 1)
-            c.send.assert_awaited_with({"type": "task.done", "id": "t2", "ok": True, "summary": "Done."})
+            self.assertEqual([m.args[0]["type"] for m in c.send.await_args_list], ["task.update"])  # the first one's
 
         asyncio.run(run())
 

@@ -529,6 +529,16 @@ async def next_cloud(
             on_meta({"llm_total_ms": round((time.monotonic() - t_req) * 1000)})
         except Exception:
             pass
+    if getattr(getattr(provider, "timing", None), "truncated", False) and not out.endswith("\n"):
+        # Cut at the length limit in the middle of a line: `scroll down 1` may
+        # have been `scroll down 10`. The finished lines stand.
+        out, _, cut = out.rpartition("\n")
+        buf = ""
+        if cut.strip():
+            planner.history.append(
+                f"Your reply was cut off at the length limit: its last line ({cut.strip()[:60]}) did not run. "
+                "Write that line again, and keep replies shorter."
+            )
     if on_line is not None and buf.strip() and (stop_event is None or not stop_event.is_set()):
         _emit_raw(buf)
     lines, end, said = parse(out)

@@ -62,7 +62,7 @@ def test_a_warning_still_on_screen_gets_more_tries_than_a_plain_miss():
             async def call(name, args):
                 calls.append(name)
 
-            async def say(text, done=True):
+            async def say(text, done=True, ok=True):
                 said.append(text)
 
             live._call, live._say = call, say

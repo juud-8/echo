@@ -321,7 +321,9 @@ class FreefallService:
         while line := await brain.stdout.readline():
             log.debug("brain: %s", line.decode("utf-8", "replace").rstrip())
         if not self.closing and brain is self.brain and self.client and self.client.returncode is None:
-            log.error("the Freefall brain exited (%s)", brain.returncode)
+            code = await brain.wait()
+            # 4294967295 is what Windows reports for a process another program ended (Stop-Process does).
+            log.error("the Freefall brain exited (%s)", "ended by another program" if code == 0xFFFFFFFF else code)
             await self.on_event({"ev": "error", "message": "the Freefall brain stopped"})
 
     async def _run_client(self, job: BrainJob) -> None:
