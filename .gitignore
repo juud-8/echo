@@ -31,4 +31,7 @@ EchoSetup.exe
 # Local builds and run logs of this checkout
 /app/
 /bin/
+/logs/
+/bridge/logs/
+/tour-seen
 /runs/

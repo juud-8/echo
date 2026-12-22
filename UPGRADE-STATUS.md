@@ -20,9 +20,13 @@ A fresh session can go on from this file and `git log`.
 
 | 5.4 | Connected tools: servers the user adds, read-only tools run, others ask first | "Use other people's tools" | Python suite with a real MCP server over both transports, 3 desktop tasks with it, tab drawn for the bar and used at 375 px; no hosted service tried |
 
-## Next
+## Not tested yet
 
-6. Final report
+- Claude planning real requests (`.\desktop-tasks.ps1 -Live`): it costs money, so nobody has run it, and the price estimates have
+  never been compared with a bill.
+- A real microphone, a real iPhone (sound, vibration, screen kept on), and a hosted MCP server.
+- The bar's Activity, Saved jobs and Tools panel as a live window: only drawn to a file, and used on the phone page.
+- The installer: it needs an installed Freefall to take its Python from.
 
 ## Activity and cost (milestone 5.1)
 
