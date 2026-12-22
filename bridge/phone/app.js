@@ -1,0 +1,242 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const KEY = "echo.key";
+let ws = null, opened = false, retry = 0, timer = 0, alive = 0;
+let showScreen = true, confirmId = null, frameUrl = null, live = false, busy = false, paused = false;
+let audio = null; // {ctx, stream, node, playing:Set, at}
+let micWanted = false;
+
+// The key arrives after "#" so it is never sent in a web request. It stays in
+// the address in Safari so "Add to Home Screen" carries it into the installed app.
+const store = { get() { try { return localStorage.getItem(KEY) || ""; } catch { return ""; } },
+                set(v) { try { v ? localStorage.setItem(KEY, v) : localStorage.removeItem(KEY); } catch {} } };
+function keyFromLink() { return new URLSearchParams(location.hash.slice(1)).get("key") || ""; }
+let key = keyFromLink() || store.get();
+if (key) store.set(key);
+if (navigator.standalone && location.hash) history.replaceState(null, "", "/");
+addEventListener("hashchange", () => { const k = keyFromLink(); if (k) { key = k; store.set(k); connect(); } });
+
+const send = (m) => {
+  if (ws && ws.readyState === 1) { ws.send(JSON.stringify(m)); return true; }
+  return false;
+};
+function say(text, cls) {
+  if (!text) return;
+  const p = document.createElement("p");
+  p.textContent = text; p.className = cls || "";
+  $("log").append(p);
+  while ($("log").childElementCount > 200) $("log").firstChild.remove();
+  $("log").scrollTop = $("log").scrollHeight;
+}
+function render() {
+  const on = opened;
+  $("dot").className = "dot" + (on ? (busy || live ? " busy" : " ok") : "");
+  $("state").textContent = !on ? "Can't reach your PC. Retrying…" : paused ? "Paused" : busy ? "Working" : live ? "Live" : "Ready";
+  $("working").hidden = !on || !(busy || paused || live);
+  $("resume").hidden = !paused;
+  $("send").disabled = $("mic").disabled = !on;
+  $("mic").setAttribute("aria-pressed", String(!!audio));
+  $("mic").setAttribute("aria-label", audio ? "Stop talking to Echo" : "Talk to Echo");
+}
+function subscribe() {
+  if (showScreen && !document.hidden) {
+    const zoom = $("screen").classList.contains("zoom");
+    send(zoom ? { type: "screen.subscribe", fps: 2, quality: "high", max_width: 1920 }
+              : { type: "screen.subscribe", fps: 2, max_width: 1080 });
+  } else send({ type: "screen.unsubscribe" });
+}
+function askPair(error) {
+  $("pair").hidden = false; $("pairError").textContent = error || ""; $("key").focus();
+}
+
+function connect() {
+  clearTimeout(timer);
+  if (ws) { ws.onclose = ws.onmessage = null; ws.close(); ws = null; }
+  opened = false;
+  if (!/^[\w-]{32,}$/.test(key)) { askPair(key ? "That key doesn't look right." : ""); return; }
+  $("pair").hidden = true;
+  const s = ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1`,
+                               ["echo.v1", "bearer." + key]);
+  s.binaryType = "arraybuffer";
+  s.onopen = () => { opened = true; retry = 0; alive = Date.now(); send({ type: "hello" }); subscribe(); render(); };
+  s.onmessage = (e) => { alive = Date.now(); typeof e.data === "string" ? onMessage(JSON.parse(e.data)) : onBinary(e.data); };
+  s.onclose = async () => {
+    const was = opened;
+    opened = busy = paused = live = false; closeConfirm(); $("choices").hidden = true; stopMic(false); render();
+    // A browser can't see why a socket was refused: ask whether the key is the reason.
+    if (!was) {
+      try {
+        const r = await fetch("/pair-check", { headers: { Authorization: "Bearer " + key }, cache: "no-store" });
+        if (s !== ws) return;
+        if (r.status === 401) { askPair("Your PC didn't accept that key. Scan the code again."); return; }
+      } catch {}
+    }
+    if (s !== ws) return;
+    timer = setTimeout(connect, Math.min(10000, 500 * 2 ** retry++));
+  };
+}
+setInterval(() => {
+  if (!opened || document.hidden) return;
+  if (Date.now() - alive > 25000) connect(); // the network changed under us
+  else send({ type: "ping" });
+}, 10000);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { stopMic(true); subscribe(); }
+  else if (!opened || Date.now() - alive > 15000) { retry = 0; connect(); }
+  else subscribe();
+});
+
+function closeConfirm() { confirmId = null; $("confirm").hidden = true; }
+function onMessage(m) {
+  switch (m.type) {
+    case "hello": $("pc").textContent = m.name || "Echo"; busy = !!m.busy; break;
+    case "status":
+      busy = !!m.busy; live = !!m.live;
+      break;
+    case "task.update":
+      $("label").textContent = m.label || "";
+      if (m.state === "paused") paused = true;
+      else if (m.state === "running") { busy = true; paused = false; }
+      break;
+    case "task.paused": paused = !!m.paused; if (m.detail) $("label").textContent = m.detail; break;
+    case "task.done":
+      busy = paused = false; $("label").textContent = ""; $("choices").hidden = true; closeConfirm();
+      say(m.summary || (m.ok ? "Done." : "That didn't work."), m.ok ? "" : "bad");
+      break;
+    case "say": say(m.text); break;
+    case "live.transcript": say(m.text, m.role === "user" ? "me" : ""); break;
+    case "live.state":
+      live = !!m.on;
+      if (m.error) say(m.error, "bad");
+      if (!live && !micWanted) stopMic(false);
+      if (!live && m.error) stopMic(false);
+      if (live) micWanted = false;
+      $("label").textContent = live ? (audio ? "Listening on your phone" : "Listening on the PC") : "";
+      break;
+    case "live.interrupted": silence(); break;
+    case "confirm.request":
+      confirmId = m.confirm_id; $("confirmText").textContent = m.summary; $("confirm").hidden = false;
+      break;
+    case "confirm.resolved":
+      if (m.confirm_id === confirmId) closeConfirm();
+      say(m.by === "timeout" ? "No answer in time." : m.by === "stop" ? "Stopped before you answered." : `${m.approved ? "Allowed" : "Not allowed"} on the ${m.by === "phone" ? "phone" : "PC"}.`, "note");
+      break;
+    case "ask":
+      $("choices").replaceChildren(...(m.choices || []).map((c) => {
+        const b = document.createElement("button");
+        b.textContent = c; b.onclick = () => request(c);
+        return b;
+      }));
+      $("choices").hidden = !(m.choices || []).length;
+      if (!live) say(m.text);
+      break;
+    case "action.point": pulse(m); break;
+    case "key.needed": say("Echo needs an API key. Add it from the Echo menu on the PC.", "bad"); break;
+    case "error": say(m.message === "busy" ? "Echo is still working on the last request." : m.message, "bad"); break;
+  }
+  render();
+}
+function onBinary(buf) {
+  const kind = new Uint8Array(buf, 0, 1)[0];
+  if (kind === 1) {
+    if (!showScreen) return;
+    const old = frameUrl;
+    frameUrl = URL.createObjectURL(new Blob([new Uint8Array(buf, 1)], { type: "image/jpeg" }));
+    $("frame").onload = () => { if (old) URL.revokeObjectURL(old); };
+    $("frame").src = frameUrl; $("frame").hidden = false; $("noframe").hidden = true;
+  } else if (kind === 3) play(buf.slice(1));
+}
+let pulseTimer = 0;
+function pulse(m) {
+  const f = $("frame"), p = $("pulse");
+  if (f.hidden) return;
+  p.style.left = (m.x / m.screen_w) * f.clientWidth + "px";
+  p.style.top = (m.y / m.screen_h) * f.clientHeight + "px";
+  p.hidden = false; clearTimeout(pulseTimer); pulseTimer = setTimeout(() => { p.hidden = true; }, 700);
+}
+
+// --- voice ---------------------------------------------------------------
+async function startMic() {
+  if (!navigator.mediaDevices || !window.AudioWorkletNode) { say("The microphone needs the https link from phone.ps1.", "bad"); return; }
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const mine = audio = { ctx, stream: null, node: null, playing: new Set(), at: 0 };
+  micWanted = true; render();
+  try {
+    await ctx.resume();
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
+    if (audio !== mine) { stream.getTracks().forEach((t) => t.stop()); return; }
+    mine.stream = stream;
+    await ctx.audioWorklet.addModule("/mic.js");
+    if (audio !== mine) return;
+    mine.node = new AudioWorkletNode(ctx, "mic");
+    mine.node.port.onmessage = (e) => {
+      if (audio !== mine || !live || !ws || ws.readyState !== 1 || ws.bufferedAmount > 96000) return;
+      const out = new Uint8Array(1 + e.data.byteLength);
+      out[0] = 2; out.set(new Uint8Array(e.data), 1); ws.send(out);
+    };
+    const mute = ctx.createGain(); mute.gain.value = 0;
+    ctx.createMediaStreamSource(stream).connect(mine.node).connect(mute).connect(ctx.destination);
+    if (!send({ type: "live.start", source: "phone", speak: true })) stopMic(false);
+  } catch (e) {
+    if (audio !== mine) return;
+    stopMic(false);
+    say(e.name === "NotAllowedError" ? "Allow the microphone for this page in iPhone Settings to talk to Echo." : "The microphone didn't start.", "bad");
+  }
+}
+function stopMic(tell) {
+  micWanted = false;
+  if (!audio) return;
+  const a = audio; audio = null;
+  if (a.stream) a.stream.getTracks().forEach((t) => t.stop());
+  a.ctx.close().catch(() => {});
+  if (tell) send({ type: "live.stop" });
+  render();
+}
+function silence() {
+  if (!audio) return;
+  audio.playing.forEach((s) => s.stop()); audio.playing.clear(); audio.at = 0;
+}
+function play(buf) {
+  if (!audio || buf.byteLength < 2) return;
+  const a = audio, pcm = new Int16Array(buf, 0, buf.byteLength >> 1);
+  const b = a.ctx.createBuffer(1, pcm.length, 24000), d = b.getChannelData(0);
+  for (let i = 0; i < pcm.length; i++) d[i] = pcm[i] / 32768;
+  const s = a.ctx.createBufferSource();
+  s.buffer = b; s.connect(a.ctx.destination); s.onended = () => a.playing.delete(s);
+  a.at = Math.max(a.at, a.ctx.currentTime + 0.06); s.start(a.at); a.at += b.duration; a.playing.add(s);
+}
+
+// --- controls ------------------------------------------------------------
+function request(text) {
+  text = text.trim();
+  if (!text) return false;
+  if (!send({ type: "task.start", id: "ph-" + Date.now().toString(36), text })) return false;
+  if (!live) say(text, "me");
+  $("choices").hidden = true;
+  return true;
+}
+function answer(ok) {
+  if (confirmId && send({ type: "confirm.reply", confirm_id: confirmId, approved: ok })) closeConfirm();
+}
+$("ask").onsubmit = (e) => { e.preventDefault(); if (request($("text").value)) $("text").value = ""; };
+$("allow").onclick = () => answer(true);
+$("deny").onclick = () => answer(false);
+$("resume").onclick = () => send({ type: "task.resume" });
+$("stop").onclick = () => {
+  if (busy || paused || !live) send({ type: "task.stop" });
+  if (live) { stopMic(false); send({ type: "live.stop" }); }
+};
+$("mic").onclick = () => (audio ? stopMic(true) : startMic());
+$("screenBtn").onclick = () => {
+  showScreen = !showScreen; $("screen").hidden = !showScreen;
+  $("screenBtn").textContent = showScreen ? "Hide screen" : "Show screen";
+  $("screenBtn").setAttribute("aria-pressed", String(showScreen)); subscribe();
+};
+$("frame").onclick = () => { $("screen").classList.toggle("zoom"); subscribe(); };
+$("pairForm").onsubmit = (e) => {
+  e.preventDefault(); const v = $("key").value.trim();
+  key = v.includes("key=") ? v.split("key=").pop() : v;
+  if (location.hash) history.replaceState(null, "", "#key=" + key);
+  store.set(key); $("key").value = ""; retry = 0; connect();
+};
+render(); connect();

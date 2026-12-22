@@ -1,13 +1,13 @@
 """Echo PC bridge: the Echo bar talks to Echo's brain on this PC.
 
 WebSocket on 127.0.0.1 only (8791, and 8792 for the bar), bearer-token auth,
-GET /health without auth. See README.md for the message contract.
+GET /health and the phone page (phone/) without auth. See PROTOCOL-NOTES.md
+for the message contract, and phone_link.py for reaching it from a phone.
 """
 
 from __future__ import annotations
 
 import asyncio
-import hmac
 import http
 import json
 import logging
@@ -26,6 +26,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
+import phone_web
 from freefall_service import FreefallService
 from killswitch import EscTwice
 from local_model import LocalModel
@@ -1016,11 +1017,12 @@ class Hub:
             return Response(200, "OK", Headers([("Content-Type", "application/json"),
                                                  ("Content-Length", str(len(body))),
                                                  ("Cache-Control", "no-store")]), body)
+        page = phone_web.respond(path, request, self.token)
+        if page is not None:
+            return page
         if path != "/v1":
             return connection.respond(http.HTTPStatus.NOT_FOUND, "Not found\n")
-        auth = request.headers.get_all("Authorization")
-        expected = f"Bearer {self.token}".encode()
-        if len(auth) != 1 or not hmac.compare_digest(auth[0].encode(), expected):
+        if not phone_web.authorized(request, self.token):
             log.warning("Rejected unauthenticated connection from %s", connection.remote_address)
             return connection.respond(http.HTTPStatus.UNAUTHORIZED, "Unauthorized\n")
         return None
@@ -1121,6 +1123,7 @@ async def main() -> None:
             log.error("Windows-MCP failed to start (will retry on first task): %s", exc)
 
     async with serve(hub.handler, hosts, PORT, process_request=hub.process_request,
+                     select_subprotocol=phone_web.select_subprotocol,
                      max_size=1 << 20, ping_interval=20, ping_timeout=20) as server, \
             serve(hub.handler, "127.0.0.1", LOCAL_PORT, process_request=hub.process_request,
                   max_size=1 << 20, ping_interval=20, ping_timeout=20):

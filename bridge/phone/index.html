@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Echo">
+<meta name="theme-color" content="#101418">
+<meta name="referrer" content="no-referrer">
+<title>Echo</title>
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <span id="dot" class="dot"></span>
+  <div class="who"><strong id="pc">Echo</strong><span id="state" role="status">Connecting…</span></div>
+  <button id="screenBtn" class="quiet" aria-pressed="true">Hide screen</button>
+</header>
+
+<section id="screen" aria-label="PC screen">
+  <img id="frame" alt="Live view of your PC screen" hidden>
+  <span id="pulse" hidden></span>
+  <p id="noframe">Your PC screen shows up here.</p>
+</section>
+
+<main id="log" aria-live="polite"></main>
+
+<section id="confirm" class="card" role="alertdialog" aria-labelledby="confirmText" hidden>
+  <p id="confirmText"></p>
+  <div class="row"><button id="deny">Don't allow</button><button id="allow" class="primary">Allow</button></div>
+</section>
+
+<div id="choices" hidden></div>
+
+<div id="working" hidden>
+  <span id="label"></span>
+  <button id="resume" class="primary" hidden>Continue</button>
+  <button id="stop" class="stop">Stop</button>
+</div>
+
+<form id="ask">
+  <button type="button" id="mic" aria-label="Talk to Echo" aria-pressed="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>
+  </button>
+  <input id="text" type="text" maxlength="4000" placeholder="Ask your PC…" aria-label="Request" autocomplete="off" enterkeyhint="send">
+  <button id="send" class="primary">Send</button>
+</form>
+
+<section id="pair" hidden>
+  <form id="pairForm">
+    <h1>Pair with your PC</h1>
+    <p>On the PC, run <code>phone.ps1</code> in the Echo folder and scan the code. Or type the pairing key it shows.</p>
+    <input id="key" type="password" aria-label="Pairing key" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <p id="pairError" role="alert"></p>
+    <button class="primary">Pair</button>
+  </form>
+</section>
+<script src="/app.js"></script>
+</body>
+</html>

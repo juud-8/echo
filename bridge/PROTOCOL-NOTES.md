@@ -86,3 +86,11 @@ events. Older clients do not emit points. No subscription is needed for pulses.
   - PC -> phone/bar: `{type: "task.update", id, state: "paused", label: "Paused · say continue"}` (plus `{type: "task.paused", paused: true, detail}` for the desktop bar).
   - Phone/bar -> PC: `{type: "task.resume"}` (or spoken/typed `"continue"` / `"resume"` / `"keep going"`) resumes the task with a normal `{type: "task.update", id, state: "running", label: "Resuming…"}`.
   - If a paused task is not resumed within 10 minutes (600 s), it expires and broadcasts `{type: "task.done", id, ok: false, summary: "Paused task expired"}`.
+
+## Phone page (2026-12-21)
+
+The bridge serves `phone/` at `/` on :8791 (no key needed for the files). Browsers
+can't set an Authorization header on a WebSocket, so the page offers the subprotocols
+`echo.v1` and `bearer.<token>`; the bridge selects `echo.v1` and never echoes the token.
+Header clients are unchanged. `GET /pair-check` with the Bearer header answers 200 or 401.
+`phone_link.py` puts `tailscale serve` (HTTPS, tailnet only) in front of :8791, never :8792.

@@ -40,9 +40,10 @@ robocopy (Join-Path $pubRoot "src") (Join-Path $stage "freefall-src\src") /E /XD
 if ($LASTEXITCODE -ge 8) { throw "robocopy freefall-src failed ($LASTEXITCODE)" }
 
 Write-Host "4/6 Staging scrubbed bridge + relocatable paths..."
-foreach ($f in @("bridge.py", "first_run.py", "updater.py", "VERSION", "freefall_service.py", "killswitch.py", "local_model.py", "screen.py", "tray.py", "echo.ico", "PROTOCOL-NOTES.md")) {
+foreach ($f in @("bridge.py", "first_run.py", "updater.py", "VERSION", "freefall_service.py", "killswitch.py", "local_model.py", "phone_link.py", "phone_web.py", "screen.py", "tray.py", "echo.ico", "PROTOCOL-NOTES.md")) {
   Copy-Item (Join-Path $pubRoot "bridge\$f") (Join-Path $stage "bridge\$f") -Force
 }
+Copy-Item (Join-Path $pubRoot "bridge\phone") (Join-Path $stage "bridge\phone") -Recurse -Force
 # Make staged freefall_service.py and local_model.py 100% relocatable (no hardcoded C:\ft or C:\Program Files paths)
 $ffSvcPath = Join-Path $stage "bridge\freefall_service.py"
 $ffSvc = Get-Content $ffSvcPath -Raw -Encoding UTF8

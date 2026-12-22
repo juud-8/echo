@@ -21,6 +21,16 @@ Echo combines a lightweight Rust Windows desktop companion (floating top orb + c
 4. Click the cloud or press **Ctrl+Alt+Space** and say what you need. A short tour shows the basics the first time (it's under **How to use Echo** in the menu too). While Echo works, **Stop** ends the task.
 5. Updates: Echo checks for new versions by itself and tells you. Say "update yourself" or right-click and pick **Install the update**. On 1.0.2 or older, pick **Check for updates** once to get there.
 
+### Use it from your iPhone
+
+Echo runs on the PC; your iPhone is the remote. You see the PC's screen, type or talk, and approve or stop actions.
+
+1. Install [Tailscale](https://tailscale.com/download) on the PC and the iPhone, signed in to the same account.
+2. Start Echo, then run `.\phone.ps1` in the Echo folder and scan the QR code with the iPhone camera.
+3. In Safari, tap **Share**, then **Add to Home Screen**.
+
+The PC must be on, unlocked and running Echo. The page is reachable only from your own Tailscale network, and only with the pairing key in the code. Anyone who has both can control the PC, so don't share the code. `.\phone.ps1 --off` stops sharing. For a new key, delete `bridge\token.txt` and restart Echo.
+
 ### Planners
 
 | Planner | Model | Key |

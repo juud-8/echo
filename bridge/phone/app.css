@@ -1,0 +1,49 @@
+:root{--bg:#101418;--panel:#1a2027;--line:#2b343e;--text:#eef2f5;--dim:#9aa7b4;--accent:#8fd0ff;--on:#08202f;--stop:#ff8f80;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;height:100dvh;overflow:hidden;background:var(--bg);color:var(--text);
+ font:16px/1.4 -apple-system,system-ui,"Segoe UI",sans-serif;
+ padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+button,input{font:inherit;color:inherit}
+button{min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel);touch-action:manipulation}
+button:active{opacity:.7}
+button:disabled{opacity:.4}
+.primary{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}
+.stop{border-color:var(--stop);color:var(--stop)}
+.quiet{background:none;border-color:transparent;color:var(--accent);padding:0 4px;font-size:15px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+header{display:flex;align-items:center;gap:10px;padding:8px 16px}
+.who{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25}
+.who strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.who span{color:var(--dim);font-size:14px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--dim)}
+.dot.ok{background:#7fdc9c}.dot.busy{background:var(--accent)}
+#screen{position:relative;flex:none;background:#000;overflow:auto;max-height:45dvh}
+#frame{display:block;width:100%}
+#screen.zoom #frame{width:300%}
+#noframe{margin:0;padding:40px 16px;text-align:center;color:var(--dim);font-size:15px}
+#pulse{position:absolute;width:28px;height:28px;margin:-14px 0 0 -14px;border:3px solid var(--accent);border-radius:50%;pointer-events:none}
+#log{flex:1;min-height:0;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:8px}
+#log p{margin:0;max-width:88%;overflow-wrap:anywhere}
+#log .me{align-self:flex-end;background:var(--panel);padding:8px 12px;border-radius:14px}
+#log .note{color:var(--dim);font-size:15px}
+#log .bad{color:var(--stop)}
+.card{margin:0 16px 10px;padding:14px;border:1px solid var(--accent);border-radius:14px;background:var(--panel)}
+.card p{margin:0 0 12px;overflow-wrap:anywhere;max-height:30dvh;overflow-y:auto}
+.row{display:flex;gap:10px}.row button{flex:1}
+#choices{display:flex;flex-wrap:wrap;gap:8px;padding:0 16px 10px}
+#working{display:flex;align-items:center;gap:10px;padding:0 16px 10px}
+#label{flex:1;min-width:0;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ask{display:flex;gap:8px;padding:8px 16px 10px;border-top:1px solid var(--line)}
+input{min-height:44px;min-width:0;padding:0 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+#ask input{flex:1}
+input::placeholder{color:var(--dim)}
+#mic{padding:0;width:44px;flex:none;display:grid;place-items:center}
+#mic svg{width:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+#mic[aria-pressed=true]{background:var(--stop);border-color:var(--stop);color:#2a0803}
+#pair{position:fixed;inset:0;display:grid;place-items:center;padding:24px;background:var(--bg)}
+#pairForm{display:flex;flex-direction:column;gap:12px;width:100%;max-width:360px}
+#pairForm h1{margin:0;font-size:24px}#pairForm p{margin:0;color:var(--dim)}
+#pairForm #pairError{color:var(--stop)}
+@media (orientation:landscape) and (max-height:500px){#screen{max-height:55dvh}header{padding:2px 16px}}
