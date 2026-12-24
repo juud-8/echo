@@ -23,7 +23,7 @@ from pathlib import Path
 
 from . import background, connected, projects, router, spending
 from .background import CAN, Side, Worker
-from .live import files, owl_plan
+from .live import files, owl_plan, registry
 from .live.offscreen import question
 from .projects import Project, ProjectError, Stage
 from .providers.base import ProviderError, plain_failure
@@ -322,7 +322,8 @@ class ProjectWorker(Worker):
         p, n = self.p, self.p.stages.index(s) + 1
         self.stage, self.open, why, wrong = s, [], "", []
         self._file_sink.clear()
-        system = WORK.replace("{lines}", "\n".join(ln for ln in background.system_for(f"files {p.words}").split("\n") if ln.startswith(("file.", "  (file.", "blender.run", "tool.run"))))
+        ours = registry.background_lines()
+        system = WORK.replace("{lines}", "\n".join(ln for ln in background.system_for(f"files {p.words}").split("\n") if ln in ours or ln.startswith(("blender.run", "tool.run"))))
         while s.tries < TRIES:
             strong, s.tries, refused, silent = s.tries > 0, s.tries + 1, 0, 0
             self._save()
@@ -385,7 +386,7 @@ class ProjectWorker(Worker):
         not even when this program is stopped in the middle of it."""
         did, key = self.stage.did, " ".join(line.split())[:400]
         try:
-            changes = not connected.find(line)[1]["reads"] if re.match(r"^\s*tool\.", line, re.I) else not re.match(r"^\s*file\.list\b", line, re.I)
+            changes = not connected.find(line)[1]["reads"] if re.match(r"^\s*tool\.", line, re.I) else not registry.reads(line)
         except connected.ToolError:
             changes = False
         if changes and key in did:

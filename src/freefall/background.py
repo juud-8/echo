@@ -26,7 +26,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 
 from . import connected, modes, router
-from .live import owl_plan
+from .live import owl_plan, registry
 from .live.offscreen import OffScreen, question
 from .providers.base import ProviderError, blip_delay, plain_failure
 from .safety.outside import Watch
@@ -36,8 +36,8 @@ STEPS = 16  # looks at what came back
 ANSWER_S = 300  # nobody may be looking: longer than the minute a question on the screen waits
 FIRST_WORD_S = 45.0
 # Photoshop and After Effects are not here: their scripts open the app in front of the user.
-CAN = re.compile(r"^\s*(?:file\.(?:mkdir|write|copy|move|rename|list)|premiere\.timeline|blender\.run|tool\.run|remember|plan|check)\b", re.I)
-_LINES = ("file.", "  (file.* lines", "remember ", "plan ", "check ", "blender.run", "premiere.timeline")
+CAN = re.compile(r"^\s*(?:" + "|".join(c.pattern for c in registry.ALL if not c.screen) + r"|premiere\.timeline|blender\.run|tool\.run|remember|plan|check)\b", re.I)
+_LINES = ("remember ", "plan ", "check ", "blender.run", "premiere.timeline")  # and the registry's
 
 SYSTEM = """You do a saved job for the user on their Windows 11 PC, in the background, while they work on something else. You have no screen, no mouse and no keyboard. Each reply: up to 20 lines from this list, one command per line, nothing else.
 
@@ -54,9 +54,11 @@ Rules:
 
 
 def system_for(goal: str) -> str:
-    keep = [ln for ln in owl_plan.system_for(goal).split("\n") if ln.startswith(_LINES)]
-    if not any(ln.startswith("file.") for ln in keep):
-        keep += [ln for ln in owl_plan.SYSTEM.split("\n") if ln.startswith(("file.", "  (file.* lines"))]
+    ours = registry.background_lines()
+    keep = [ln for ln in owl_plan.system_for(goal).split("\n") if ln in ours or ln.startswith(_LINES)]
+    for c in registry.ALL:
+        if c.in_every_job and not c.screen and c.lines[0] not in keep:
+            keep += c.lines
     return SYSTEM.replace("{lines}", "\n".join(keep))
 
 
@@ -168,7 +170,7 @@ class Worker(OffScreen):
                 changes = False
             ok, msg = await self._exec_tool_line(line)
         else:
-            changes = not re.match(r"^\s*file\.list\b", line, re.I)
+            changes = not registry.reads(line)
             ok, msg = await self._exec_file_line(line)
         self.worked |= ok
         self.changed |= changes and (ok or bool(tool) and not self.denials)  # a tool that failed may still have done a part
@@ -176,7 +178,8 @@ class Worker(OffScreen):
             return msg
         if not ok:
             return f"{line[:160]} failed: {msg}"
-        return "read what came back, then go on" if re.match(r"^\s*(?:file\.list|blender\.run)\b", line, re.I) else ""
+        answer_waits = registry.reads(line) or re.match(r"^\s*blender\.run\b", line, re.I)
+        return "read what came back, then go on" if answer_waits else ""
 
 
 # ---------------------------------------------------------------- the program

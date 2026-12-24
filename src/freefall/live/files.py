@@ -23,7 +23,23 @@ import shutil
 import sys
 from pathlib import Path
 
-VERB = re.compile(r"^\s*file\.(mkdir|write|copy|move|rename|list)\b\s*(.*)$", re.I)
+from .capability import Capability, Command
+
+COMMANDS = (
+    Command("mkdir", label="Making folder {what}",
+            prompt="""file.mkdir "Desktop\\Echo Test"                 make a folder (parents too) — no clicking, never fails on focus"""),
+    Command("write", label="Writing {what}", args=2,
+            prompt="""file.write "Documents\\Trip\\list.txt" "milk\\neggs"   make a NEW text file with this text (\\n = new line); never overwrites"""),
+    Command("copy", label="Copying {what}", args=2,
+            prompt="""file.copy "Downloads\\photo.png" "Pictures"      copy a file or folder into a folder (or to a full new path)"""),
+    Command("move", label="Moving {what}", args=2,
+            prompt="""file.move "Desktop\\notes.txt" "Documents\\Notes"  move a file or folder"""),
+    Command("rename", label="Renaming {what}", args=2,
+            prompt="""file.rename "Desktop\\a.txt" "b.txt"            rename a file or folder (new name only)"""),
+    Command("list", label="Looking in {what}", reads=True, answered="folder listed",
+            prompt="""file.list "Downloads"                          list a folder's files (then END the reply: the names come back on the next look)"""),
+)
+VERB = re.compile(r"^\s*file\.(" + "|".join(c.verb for c in COMMANDS) + r")\b\s*(.*)$", re.I)
 _ARG = re.compile(r'"((?:[^"\\]|\\.)*)"')
 MAX_WRITE = 200_000
 MAX_LIST = 60
@@ -132,7 +148,7 @@ def run(line: str) -> str:
         raise FileToolError("not a file line")
     verb, rest = m.group(1).lower(), m.group(2)
     args = [a for a in _ARG.findall(rest)]
-    need = {"mkdir": 1, "list": 1, "write": 2, "copy": 2, "move": 2, "rename": 2}[verb]
+    need = next(c.args for c in COMMANDS if c.verb == verb)
     if len(args) < need:
         raise FileToolError(f"file.{verb} needs {need} quoted argument(s)")
     if verb == "mkdir":
@@ -192,3 +208,19 @@ def run(line: str) -> str:
 
 def _fail(msg: str):
     raise FileToolError(msg)
+
+
+CAPABILITY = Capability(
+    name="file",
+    commands=COMMANDS,
+    note="""  (file.* lines work only inside the user's folders — Desktop, Documents, Downloads, Pictures, Music, Videos, %USERPROFILE% — and never delete or overwrite: if a name is taken, pick another or ask)""",
+    rule="""- Folders and files: make, copy, move and rename them with file.* lines (exact, no clicking), and list a folder with file.list instead of opening it when you only need its names; then open the folder (open "Desktop\\Echo Test") when the user should see the result or asked to open it. Use file.write when you know the whole text; use Notepad only when the user wants to watch it typed or wants it open. Zip, delete, and anything file.* can't do: use File Explorer as below. Otherwise open the folder that holds the item first, by its real path, e.g. open "Desktop" or open "Documents". To act on a folder (zip, rename), open the folder it is IN and click it there (NEVER press ctrl+a in File Explorer!). New folder ONLY = press ctrl+shift+n, type "Name", press enter (NEVER use ctrl+shift+n to make a .txt or .py file — it makes a folder!). New text file in a folder = open "Notepad", press ctrl+n, press ctrl+s, press alt+n, type "%USERPROFILE%\\Documents\\Folder\\file.txt", click @"Save" (always press ctrl+n first so you never overwrite an open tab; never press ctrl+n in File Explorer). You can create two folders in one reply: open folder, ctrl+shift+n, type "A", enter, ctrl+shift+n, type "B", enter. Move a file = drag @"file" @"Folder" directly (fastest — NEVER click the file before dragging it!) or click @"file", press ctrl+x, double @"Folder", press ctrl+v, press alt+left. Rename = click @"file name", press f2, type "New name.txt", press enter. Zip = click @"folder name" right (NEVER press shift+f10 or click "Send to", which triggers a send confirmation!), then END reply so you see the menu on screen; on the next look click @"7-Zip", click @"Add to <folder>.zip" (NOT "Add to archive..."), and done in the same reply if 7-Zip is shown, otherwise click @"Compress to", click @"ZIP file", and done.""",
+    wanted=re.compile(r"file|folder|director|\.(?:txt|md|csv|json|png|jpe?g|gif|pdf|docx?|xlsx?|pptx?|zip|mp[34])\b|"
+                      r"desktop|documents|downloads|pictures|music|videos|copy|move|rename|save|zip|list|"
+                      r"carpeta|archivo|fichero|documento|escritorio|descargas|im[aá]genes|guard|copia|mueve|renombr", re.I),
+    run=lambda line: run(line),  # looked up when it runs, so a stand-in for run() is the one that does
+    said="file tool",
+    busy="Working with files",
+    screen=False,
+    in_every_job=True,
+)

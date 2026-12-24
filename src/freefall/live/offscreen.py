@@ -14,7 +14,7 @@ import re
 
 from .. import connected
 from ..safety.outside import SAID_NO, Watch, orders
-from . import winctl
+from . import registry, winctl
 
 
 def step_label(line: str) -> str:
@@ -31,13 +31,8 @@ def step_label(line: str) -> str:
         what = " and ".join(winctl.known(n) or n for n in cmd.names)[:24] or "windows"
         return {"close": "Closing", "focus": "Switching to", "minimize": "Minimizing", "maximize": "Maximizing",
                 "restore": "Restoring", "move": "Moving"}[cmd.op] + f" {what}"
-    if low.startswith("file."):
-        m = re.match(r'^file\.(\w+)\s+"([^"]*)"', s, re.I)
-        what = (m.group(2).replace("\\\\", "\\").rsplit("\\", 1)[-1] if m else "")[:40]
-        verb = (m.group(1).lower() if m else "")
-        return {"mkdir": f"Making folder {what}", "write": f"Writing {what}", "copy": f"Copying {what}",
-                "move": f"Moving {what}", "rename": f"Renaming {what}", "list": f"Looking in {what}"}.get(verb, "Working with files")
-    return ""
+    cap = registry.of(s)
+    return cap.label(s) if cap else ""
 
 
 def question(line: str, why: str, step: str = "") -> str:
@@ -92,11 +87,13 @@ class OffScreen:
         return ok, "the tool answered; use it (and remember what you need)" if ok else f"{name} did not work; its answer says why"
 
     async def _exec_file_line(self, line: str) -> tuple[bool, str]:
-        """A planner `file.*` line: folders and files in the user's own folders, never
-        deleting or overwriting (live/files.py)."""
+        """A planner line that is done right here: a capability of the registry, such as file.*
+        (folders and files in the user's own folders, never deleting or overwriting), a script or
+        a timeline."""
         from . import files, premiere, scripts
 
-        if not re.match(r"\s*(?:file\.list|premiere\.timeline)\b", line, re.I) and (why := self._outside("reason", "file")):
+        quiet = registry.reads(line) or re.match(r"\s*premiere\.timeline\b", line, re.I)
+        if not quiet and (why := self._outside("reason", "file")):
             if why == SAID_NO or not await self.s.ask_outside(line, why):
                 self.denials += 1
                 return False, SAID_NO
@@ -104,7 +101,9 @@ class OffScreen:
             await self.s.label("Working", step_label(line))
         try:
             script = scripts.VERB.match(line)
-            msg = await asyncio.to_thread((scripts if script else premiere if premiere.VERB.match(line) else files).run, line)
+            cap = registry.of(line)
+            run = scripts.run if script else premiere.run if premiere.VERB.match(line) else (cap or files.CAPABILITY).run
+            msg = await asyncio.to_thread(run, line)
         except files.FileToolError as e:
             msg, ok = str(e), False
         except (OSError, ValueError, RecursionError) as e:
@@ -116,7 +115,7 @@ class OffScreen:
             self.trace.append({"t": "file", "line": line[:200], "ok": ok, "msg": msg[:300]})
         sink = getattr(self, "_file_sink", None)
         if isinstance(sink, list):
-            sink.append(f"{'script' if script else 'file tool'}: {line[:1800 if script else 160]} -> {'' if ok else 'FAILED: '}{msg[:1500]}")
+            sink.append(f"{'script' if script else cap.said if cap else 'file tool'}: {line[:1800 if script else 160]} -> {'' if ok else 'FAILED: '}{msg[:1500]}")
         return ok, msg
 
     async def _exec_window_line(self, line: str) -> tuple[bool, str]:

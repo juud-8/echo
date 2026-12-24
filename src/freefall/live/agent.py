@@ -40,7 +40,7 @@ from ..elements import _clean_text
 from ..providers.base import ModelRefused, ProviderError, blip_delay, plain_failure
 from ..safety.outside import SEARCH_PAGE, Watch, orders
 from ..types import Frame, ToolSpec
-from . import coach, minicpm, omnistream, screen_stream, winctl
+from . import coach, minicpm, omnistream, registry, screen_stream, winctl
 from .base import PER_MINUTE, LiveBackend, LiveEvent, Usage
 from .lookahead import PlannerLookahead
 from .offscreen import OffScreen, step_label
@@ -1112,7 +1112,7 @@ def act_denied(status: str) -> bool:
     return (_trailing_group(text) or "").startswith("denied")
 
 
-_NOTED = re.compile(r"(?:file\.\w+|tool\.run|premiere\.timeline|(?:blender|photoshop|aftereffects)\.run|remember|plan:|ticked|check \d+:|read ->|window\.\w+)", re.I)
+_NOTED = re.compile(r"(?:(?:" + registry.NAMES + r")\.\w+|tool\.run|premiere\.timeline|(?:blender|photoshop|aftereffects)\.run|remember|plan:|ticked|check \d+:|read ->|window\.\w+)", re.I)
 
 
 def before_this(previous: tuple[str, str, float] | None, now: float) -> str:
@@ -4221,9 +4221,9 @@ class LiveAgent(OffScreen):
             else:
                 expanded.append(repair_line(raw_ln) if raw_ln.strip().lower().startswith("open ") else raw_ln)
         lines = await self._reuse_open(expanded)
-        # Execute any agent-controlled on-screen note lines and file.* lines (Echo's
-        # safe file tool, live/files.py) directly, without OS input.
-        _direct = re.compile(r"^\s*(?:window\.\w+|note\.(?:show|update|hide)|paint\.draw|premiere\.timeline|file\.(?:mkdir|write|copy|move|rename|list)|(?:blender|photoshop|aftereffects|tool)\.run|remember|read|plan|check)\b", re.I)
+        # Execute any agent-controlled on-screen note lines and the registry's lines (file.*:
+        # Echo's safe file tool, live/files.py) directly, without OS input.
+        _direct = re.compile(r"^\s*(?:window\.\w+|note\.(?:show|update|hide)|paint\.draw|premiere\.timeline|" + registry.PATTERN + r"|(?:blender|photoshop|aftereffects|tool)\.run|remember|read|plan|check)\b", re.I)
         if any(_direct.match(ln) for ln in lines):
             done_all: list[str] = []
             pending: list[str] = []
@@ -4314,8 +4314,8 @@ class LiveAgent(OffScreen):
                         done_all.append(f"paint.draw -> {msg}")
                         return {"ok": True, "done": done_all, "replan": True,
                                 "replan_note": f"{msg}; inspect the Paint canvas on screen and write done if the drawing looks complete"}
-                    if re.match(r"^\s*(?:file|premiere|blender|photoshop|aftereffects|tool)\.", ln, re.I):
-                        listing = re.match(r"^\s*file\.list\b", ln, re.I)
+                    if re.match(r"^\s*(?:" + registry.NAMES + r"|premiere|blender|photoshop|aftereffects|tool)\.", ln, re.I):
+                        listing = registry.reads(ln)
                         script = re.match(r"^\s*(?:blender|photoshop|aftereffects)\.run\b", ln, re.I)
                         spec = getattr(self, "speculative", None)
                         if not listing and spec is not None and not spec.is_final:
@@ -4341,8 +4341,8 @@ class LiveAgent(OffScreen):
                             return {"ok": True, "done": done_all, "replan": True,
                                     "replan_note": "the script ran; show the result (open the file) if it is not on screen, then done"}
                         done_all.append(f"{ln}  -> {msg}")
-                        if listing:  # what comes next depends on what is in there
-                            return {"ok": True, "done": done_all, "replan": True, "replan_note": "folder listed"}
+                        if listing:  # what comes next depends on what it found
+                            return {"ok": True, "done": done_all, "replan": True, "replan_note": registry.command(ln).answered}
                         continue
                     ok, msg = await self._exec_note_line(ln)
                     if not ok:

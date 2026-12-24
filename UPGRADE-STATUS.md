@@ -26,6 +26,16 @@ A fresh session can go on from this file and `git log`.
 | 9 | The router is used (a hard or stuck request gets the stronger planner), the activity list names the models, Private mode sends nothing to a cloud model anywhere | `8fe3aa5` | Python suite (`test_echo_routing.py`) |
 | 10 | Projects: work with many steps, in the background, over restarts (`projects.py`, `project_work.py`, `bridge/project_jobs.py`) | "Projects: work with many steps" | see "Projects" |
 
+## Capability registry (24 December, step 2 of the capability plan)
+
+- A family of planner lines is defined once, beside its code (`live/capability.py`, listed in `live/registry.py`). Only `file.*`
+  so far. The next one to move is added to `registry.ALL` and leaves its hand-written places in `owl_plan.py`, `agent.py`,
+  `offscreen.py` and `background.py`.
+- Nothing is meant to behave differently. The planner prompts for 27 requests are byte for byte the same as before, and
+  sample `file.*` lines parse, label and run as before. `.\desktop-tasks.ps1` has not been run since.
+- Found, not changed: `agent.py` means to stop owing typed text after a `file.write`, but `line_verb` returns `file` for that
+  line, so it never does.
+
 ## Not tested yet
 
 - A project with a real model. The whole way from the words to the files ran with the real worker program and a stand-in model server on this PC.
