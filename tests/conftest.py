@@ -74,6 +74,8 @@ _NEEDS = {
     ),
 }
 collect_ignore = [name for need, names in _NEEDS.items() if not (_ROOT / need).is_file() for name in names]
+# A program the desktop tasks start with two folders, not tests, though its name ends like one.
+collect_ignore.append("desktop/echo_under_test.py")
 
 
 # Single tests that need such a file, in test files whose other tests do not.

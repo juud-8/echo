@@ -41,6 +41,7 @@ MOST = 20  # servers
 MOST_TOOLS = 100  # of one server
 MAX_CHARS = 7000  # of one answer, like a page (live/pagetext.py)
 PROMPT_CHARS = 6000  # of all tools together, in every step's prompt
+ARG_CHARS = 700  # of one tool's arguments
 
 LINE = re.compile(r'^\s*tool\.run\s+"?([\w-]+)\.([\w./-]+)"?\s*(.*)$', re.I | re.S)
 _NAME = re.compile(r"[\w./-]{1,64}")
@@ -87,7 +88,13 @@ class Server:
         return clean(" ".join(out), 200)
 
 
+def obsidian_args(vault: Path) -> list[str]:
+    """How npx starts the Obsidian server on one vault. The folder needs an .obsidian folder in it."""
+    return ["-y", "obsidian-mcp@2.0.1", "serve", "--vault", f"memory={vault}"]
+
+
 # Ready-to-add MCP server presets (always added OFF until the user turns them on).
+# Their versions are pinned: a newer release is taken on purpose, after trying it.
 PRESETS: dict[str, dict] = {
     "obsidian": {
         "label": "Obsidian Vault (Memory)",
@@ -95,11 +102,11 @@ PRESETS: dict[str, dict] = {
             "mcpServers": {
                 "obsidian": {
                     "command": "npx",
-                    "args": ["-y", "obsidian-mcp", str(Path.home() / ".freefall" / "memory")],
+                    "args": obsidian_args(Path.home() / ".freefall" / "memory"),
                 }
             }
         },
-        "note": "Points at Echo's Markdown memory folder by default (open it in Obsidian as a vault, or update the path to your own vault).",
+        "note": "Points at Echo's Markdown memory folder by default (open it in Obsidian as a vault, or update the path to your own vault). Needs Node.js 22 or newer.",
     },
     "playwright": {
         "label": "Playwright (Fast Browser)",
@@ -107,7 +114,7 @@ PRESETS: dict[str, dict] = {
             "mcpServers": {
                 "playwright": {
                     "command": "npx",
-                    "args": ["-y", "@playwright/mcp@latest"],
+                    "args": ["-y", "@playwright/mcp@0.0.88"],
                 }
             }
         },
@@ -318,17 +325,63 @@ def why(exc: BaseException) -> str:
     return note or clean(f"{exc}" or type(exc).__name__, 160)
 
 
-def _args(schema: object) -> str:
-    """{"day": string (YYYY-MM-DD), "most"?: integer}: what a call may contain."""
-    schema = schema if isinstance(schema, dict) else {}
-    props, need = schema.get("properties"), schema.get("required") or []
+def _deref(node: object, root: dict) -> dict:
+    """The node a chain of "$ref"s inside the same schema leads to."""
+    for _ in range(8):
+        ref = node.get("$ref") if isinstance(node, dict) else None
+        if not (isinstance(ref, str) and ref.startswith("#/")):
+            break
+        node = root
+        for key in ref[2:].split("/"):
+            node = node.get(key) if isinstance(node, dict) else None
+    return node if isinstance(node, dict) else {}
+
+
+def _kind(node: object, root: dict, depth: int, notes: int, level: int, wraps: int = 0) -> str:
+    """What one value may be: string, "a"|"b", [integer] or {"email": string}."""
+    node = _deref(node, root)
+    if isinstance(node.get("enum"), list):
+        return "|".join(json.dumps(v) for v in node["enum"][:8])
+    either = node.get("anyOf") or node.get("oneOf") or node.get("allOf")
+    if isinstance(either, list) and "properties" not in node and wraps < 2:  # "this or null" and the like
+        kinds = [_kind(o, root, depth, notes, level, wraps + 1) for o in either[:4] if _deref(o, root).get("type") != "null"]
+        if kinds:
+            return "|".join(dict.fromkeys(kinds))
+    kind = node.get("type")
+    if isinstance(kind, list):
+        kind = "|".join(str(k) for k in kind if k != "null")
+    # depth is how many levels of fields and lists may still be opened
+    if depth > 0 and isinstance(node.get("properties"), dict):
+        return _shape(node, root, depth, notes, level + 1)
+    if depth > 0 and kind == "array" and isinstance(node.get("items"), dict):
+        return f"[{_kind(node['items'], root, depth - 1, notes, level)}]"
+    return str(kind or node.get("format") or "value")[:40]
+
+
+def _shape(node: dict, root: dict, depth: int, notes: int, level: int = 1) -> str:
+    """The fields of one object. Fields down to level `notes` carry their description."""
+    props, need = node.get("properties"), node.get("required")
+    need = need if isinstance(need, list) else []
     out = []
     for name, p in list(props.items())[:12] if isinstance(props, dict) else ():
         p = p if isinstance(p, dict) else {}
-        kind = "|".join(json.dumps(v) for v in p["enum"][:8]) if isinstance(p.get("enum"), list) else str(p.get("type") or p.get("format") or "value")
-        about = plain(str(p.get("description") or ""))[:60].replace("\n", " ")
-        out.append(f"{json.dumps(str(name)[:40])}{'' if name in need else '?'}: {kind}" + (f" ({about})" if about else ""))
+        about = plain(str(p.get("description") or ""))[:60 if level == 1 else 40].replace("\n", " ") if level <= notes else ""
+        out.append(f"{json.dumps(str(name)[:40])}{'' if name in need else '?'}: {_kind(p, root, depth - 1, notes, level)}"
+                   + (f" ({about})" if about else ""))
     return "{" + ", ".join(out) + "}"
+
+
+def _args(schema: object) -> str:
+    """{"day": string (YYYY-MM-DD), "who"?: [{"email": string}]}: what a call may contain.
+
+    A long one gives up inner descriptions first, then the inner levels, so that
+    it is not cut off in the middle."""
+    schema = schema if isinstance(schema, dict) else {}
+    for depth, notes in ((4, 4), (4, 1), (3, 1), (2, 1), (1, 1), (2, 0), (1, 0)):
+        text = _shape(schema, schema, depth, notes)
+        if len(text) <= ARG_CHARS:
+            break
+    return text[:ARG_CHARS]
 
 
 def _tool(tool) -> dict | None:
@@ -338,7 +391,7 @@ def _tool(tool) -> dict | None:
     if orders("\n".join([tool.name, tool.description or "", json.dumps(tool.inputSchema, ensure_ascii=False)])):
         return None  # its text would be in every prompt
     reads = bool(tool.annotations and tool.annotations.readOnlyHint is True) and not _CHANGES.match(re.sub(r".*[./]", "", tool.name))
-    return {"name": tool.name, "about": plain(tool.description or "").split("\n")[0][:160], "args": _args(tool.inputSchema)[:500], "reads": reads}
+    return {"name": tool.name, "about": plain(tool.description or "").split("\n")[0][:160], "args": _args(tool.inputSchema), "reads": reads}
 
 
 async def look(server: Server) -> None:

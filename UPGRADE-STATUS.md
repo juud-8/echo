@@ -30,6 +30,8 @@ A fresh session can go on from this file and `git log`.
 
 - A project with a real model. The whole way from the words to the files ran with the real worker program and a stand-in model server on this PC.
 - The stronger planner and Private mode against the real API or a real local model.
+- The Obsidian preset with a real model, or beside the Obsidian app. With server 2.0.1 on throwaway folders, Echo connected
+  and created, edited, read, searched and trashed a note.
 - The three fixes that came out of the second run with Claude (see "The second run"): unit tests, and the scripted desktop tasks pass
   with them. Claude has not used them yet.
 - "Show me how" with Claude outside Calculator, File Explorer and a simple web page, and with a real person instead of the test's stand-in.
