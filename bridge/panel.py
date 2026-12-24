@@ -19,7 +19,7 @@ from freefall import activity, curator, jobs, memory, modes, remote_gpu, spendin
 
 FOLDER = Path.home() / ".freefall" / "activity"
 LIMITS = (0.25, 0.5, 1.0, 2.0, 5.0)
-BY = {"phone": "from your phone", "voice": "spoken", "schedule": "saved job"}
+BY = {"phone": "from your phone", "voice": "spoken", "schedule": "saved job", "project": "project"}
 
 
 def money(usd: float) -> str:
@@ -60,7 +60,7 @@ def activity_tab(log: activity.Activity, now: float | None = None) -> dict:
             about.append(BY[r["by"]])
         rows.append({"text": r["text"], "sub": r.get("result", ""), "about": " · ".join(about),
                      "tone": {True: "ok", False: "bad"}.get(r.get("ok"), "")})
-        if r.get("ok") and r.get("by") != "schedule" and r["text"] != "Undo" and not jobs.parse(r["text"]):
+        if r.get("ok") and r.get("by") not in ("schedule", "project") and r["text"] != "Undo" and not jobs.parse(r["text"]):
             rows[-1]["buttons"] = [{"label": "Save", "send": {"type": "job.save", "t": r["t"]}}]
     head = f"Today: about {money(usd)}" + (f" of {money(top)}" if top else "")
     if unknown:
@@ -80,6 +80,7 @@ def activity_tab(log: activity.Activity, now: float | None = None) -> dict:
 TABS = {
     "activity": "Activity",
     "jobs": "Saved jobs",
+    "projects": "Projects",
     "skills": "Skills",
     "tools": "Tools",
     "modes": "Modes",
@@ -210,6 +211,8 @@ def message(hub, tab: str, local: bool = True) -> dict:
     tabs = [{"id": k, "label": v} for k, v in TABS.items()]
     if tab == "jobs":
         shown = hub.jobs.tab()
+    elif tab == "projects":
+        shown = hub.projects.tab(local)
     elif tab == "skills":
         shown = hub.skills.tab(local)
     elif tab == "tools":
@@ -297,5 +300,5 @@ async def handle(hub, c, kind: str, msg: dict) -> bool:
         mem.forget(str(msg.get("id", "")))
         await hub.panel_changed("memory")
     else:
-        return await hub.jobs.handle(c, kind, msg) or await hub.skills.handle(c, kind, msg) or await hub.tools.handle(c, kind, msg)
+        return await hub.jobs.handle(c, kind, msg) or await hub.projects.handle(c, kind, msg) or await hub.skills.handle(c, kind, msg) or await hub.tools.handle(c, kind, msg)
     return True

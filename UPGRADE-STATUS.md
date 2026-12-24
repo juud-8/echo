@@ -23,9 +23,13 @@ A fresh session can go on from this file and `git log`.
 | 6 | Phase 2: background jobs, a picture with each question, "show me how", the Skills tab, "watch me" | "Work in the background, show how, learn by watching" | see "Phase 2" |
 | 7 | Modes, escalation router, safe tidy-up ledger, Obsidian-compatible memory with quarantine, Night-Shift curator, specialist team UI lease, remote GPU helper, trusted MCP tools + presets, editable skills, brain exit tail logging, `CLOUD_WIDTH=1280` & thinking env-var sync | "Modes, windows by name, typing only where it belongs, and Paint" | 68/68 across `test_echo_connected.py`, `test_echo_skills_tab.py`, `test_echo_upgrades.py` + related suite |
 | 8 | Typing-in-a-box certainty (`typing_intent.py`, conversational voice self-commands in `local.py`, `"antigravity"` key guard, `type @"Box" "text"`, non-text focus guard) + MS Paint alias in Rust/Python (`open.rs`) + live MS Paint vector-to-mouse-stroke engine & Rocket Ship benchmark (`paint_canvas.py`, `paint.draw`) | the same commit, rebuilt `Echo.exe` & `freefall-windows.exe` | Python suite (104/104 across typing/Paint/upgrades/instant) + Rust `open` tests (16/16) + release build |
+| 9 | The router is used (a hard or stuck request gets the stronger planner), the activity list names the models, Private mode sends nothing to a cloud model anywhere | `8fe3aa5` | Python suite (`test_echo_routing.py`) |
+| 10 | Projects: work with many steps, in the background, over restarts (`projects.py`, `project_work.py`, `bridge/project_jobs.py`) | "Projects: work with many steps" | see "Projects" |
 
 ## Not tested yet
 
+- A project with a real model. The whole way from the words to the files ran with the real worker program and a stand-in model server on this PC.
+- The stronger planner and Private mode against the real API or a real local model.
 - The three fixes that came out of the second run with Claude (see "The second run"): unit tests, and the scripted desktop tasks pass
   with them. Claude has not used them yet.
 - "Show me how" with Claude outside Calculator, File Explorer and a simple web page, and with a real person instead of the test's stand-in.
@@ -34,6 +38,33 @@ A fresh session can go on from this file and `git log`.
 - A real microphone, a real iPhone (sound, vibration, screen kept on), and a hosted MCP server.
 - The bar's Activity, Saved jobs, Skills and Tools panel as a live window: only drawn to a file, and used on the phone page.
 - The installer: it needs an installed Freefall to take its Python from.
+
+## Projects (23 December)
+
+"Start a project: ..." for work that is too long for one request. The plan is in `ECHO-COMPLEX-TASKS-PLAN.md` (one folder up); this is its first part.
+
+- **What runs it.** `bridge/quiet_jobs.py` starts `freefall.project_work` as a program of its own, like a saved job: no screen, mouse or
+  keyboard, one project at a time. `~/.freefall/projects/<id>/project.json` is written after every step, so it can be cut off anywhere.
+  After four cut-offs in a row it stops and says so, in case it is what breaks Echo.
+- **Done is decided in code.** The plan gives every stage checks (words, sections, rows, files). The model saying "done" is not enough.
+  A stage that fails gets the stronger model, then stops with the reason.
+- **What it may do.** Write text files in its own folder, without a question; no scripts or programs. A file the user changed is kept as a
+  version first. Reading a file the user did not name asks. Everything else goes through the same gate and the same questions as a saved job.
+- **Text from outside.** The plan is made from the user's words before anything was read. Once a file or tool has contained orders, the
+  next change asks, also after a restart. A stage for the screen never starts by itself: it needs a tap, and the panel shows all of it.
+- **Cost.** It asks at about $1, and again for each further dollar.
+
+Fourteen protections (projects and Private mode) were taken out one at a time in a copy; the tests noticed 13 of 14. The one they
+missed (a link inside the project's folder that leads elsewhere) has a test now.
+
+Found on the way, older than this work, and fixed:
+
+| What went wrong | Now |
+|---|---|
+| With seven tabs, "Memory" and "Agents" were outside the bar's panel, and "Modes" lay on the cross | The tabs use a second row |
+| The bar cut a saved job's yes-or-no question to one line, so the end could not be read before "Allow" | It is shown in full |
+
+Not in it: Word, PDF, pictures, sound and video files, the web without a connected tool, and more than one project at the same time.
 
 ## Activity and cost (milestone 5.1)
 

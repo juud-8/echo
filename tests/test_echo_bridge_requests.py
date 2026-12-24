@@ -35,6 +35,7 @@ def hub(monkeypatch, tmp_path):
     h.last_say = ""
     h.activity = bridge.panel.activity.Activity(tmp_path / "activity")
     h.jobs = bridge.saved_jobs.SavedJobs(h, tmp_path / "jobs", busy_with=lambda: "")
+    h.projects = bridge.project_jobs.Projects(h, tmp_path / "projects")
     h.local_model = SimpleNamespace(start=lambda *a: None)
 
     class Brain:

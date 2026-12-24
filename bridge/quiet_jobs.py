@@ -1,4 +1,5 @@
-"""Starts freefall/background.py for a saved job that needs no screen, and passes on what it asks and says.
+"""Starts freefall/background.py for a saved job that needs no screen, or freefall/project_work.py for a
+project, and passes on what it asks and says.
 
 A program of its own, so it can be stopped at any point, and the keys and
 folders it gets are the brain's (freefall_service.py).
@@ -14,14 +15,28 @@ from collections.abc import Awaitable, Callable
 from freefall_service import BOOT, BRAIN_PY, BRAIN_SRC, FOLDERS, SPEECH, user_env
 
 LONGEST = 30 * 60  # seconds, with its questions
+PROJECT = 4 * 3600
 log = logging.getLogger("bridge")
 
 
-async def work(text: str, run_id: str, ask: Callable[[str, float], Awaitable[bool]], doing: Callable[[str], Awaitable[None]]) -> tuple[str, str]:
-    """("done", "failed" or "screen", and what to tell the user)."""
+Ask = Callable[[str, float], Awaitable[bool | None]]
+Doing = Callable[[str], Awaitable[None]]
+
+
+async def work(text: str, run_id: str, ask: Ask, doing: Doing) -> tuple[str, str]:
+    """A saved job. ("done", "failed" or "screen", and what to tell the user)."""
+    return await _run("freefall.background", text, run_id, ask, doing, LONGEST, ("failed", "It took over half an hour, so I stopped it."))
+
+
+async def project(pid: str, run_id: str, ask: Ask, doing: Doing) -> tuple[str, str]:
+    """A project, from where it is. Also "stopped": it can go on."""
+    return await _run("freefall.project_work", pid, run_id, ask, doing, PROJECT, ("stopped", "It worked for 4 hours in one go, so I stopped it."))
+
+
+async def _run(module: str, text: str, run_id: str, ask: Ask, doing: Doing, longest: float, too_long: tuple[str, str]) -> tuple[str, str]:
     env = user_env() | FOLDERS | {"PYTHONIOENCODING": "utf-8", "ECHO_SPENDING_JOB": run_id}
     p = await asyncio.create_subprocess_exec(
-        str(BRAIN_PY), "-I", "-B", "-c", BOOT.replace("freefall.cli", "freefall.background"), str(BRAIN_SRC), str(SPEECH),
+        str(BRAIN_PY), "-I", "-B", "-c", BOOT.replace("freefall.cli", module), str(BRAIN_SRC), str(SPEECH),
         env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         limit=1 << 20, creationflags=0x08000000)  # CREATE_NO_WINDOW
     questions: set[asyncio.Task] = set()
@@ -39,7 +54,7 @@ async def work(text: str, run_id: str, ask: Callable[[str, float], Awaitable[boo
     try:
         p.stdin.write((json.dumps({"text": text}) + "\n").encode())
         await p.stdin.drain()
-        async with asyncio.timeout(LONGEST):
+        async with asyncio.timeout(longest):
             while line := await p.stdout.readline():
                 try:
                     ev = json.loads(line)
@@ -53,7 +68,7 @@ async def work(text: str, run_id: str, ask: Callable[[str, float], Awaitable[boo
                     return str(ev.get("state")), str(ev.get("text", ""))
         return "failed", "It stopped by itself before it was done."
     except TimeoutError:
-        return "failed", "It took over half an hour, so I stopped it."
+        return too_long
     finally:
         for t in (*questions, heard):
             t.cancel()
@@ -62,3 +77,4 @@ async def work(text: str, run_id: str, ask: Callable[[str, float], Awaitable[boo
                 p.kill()
             except ProcessLookupError:
                 pass
+            await p.wait()  # the bridge writes the project's file next

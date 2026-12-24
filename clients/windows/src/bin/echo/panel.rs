@@ -242,7 +242,7 @@ fn draw(data: &Value, h: f32, scroll: f32, hover: Option<Hot>, sure: Option<Hot>
     // The header: the cloud, the tabs (or the only tab's name), close.
     orb(pen, x0 + 13.0 * k, mg + 30.0 * k, 12.0 * k, Mood::Idle, 0.0, 0.0, false, 0.0, 0.0);
     let tabs = list(&data["tabs"]);
-    let mut x = x0 + 36.0 * k;
+    let (mut x, mut down) = (x0 + 36.0 * k, 0.0);
     if tabs.len() < 2 {
         let t = paint::text(tabs.first().map_or("Activity", |t| str_of(t, "label")), 17.0 * k, 650, tw, false)?;
         pen.text(&t, x, mg + 30.0 * k - t.height / 2.0, pen.solid(white(0.97)));
@@ -251,12 +251,16 @@ fn draw(data: &Value, h: f32, scroll: f32, hover: Option<Hot>, sure: Option<Hot>
         let on = tab["id"] == data["tab"];
         let hot = hover == Some(Hot::Tab(i));
         let t = paint::text(str_of(tab, "label"), 14.0 * k, if on { 650 } else { 500 }, tw, false)?;
-        let w = t.width + 20.0 * k;
-        if on || hot {
-            pen.round_rect(x, mg + 15.0 * k, w, 30.0 * k, 15.0 * k, pen.solid(white(if on { 0.13 } else { 0.06 })));
+        // As wide as when it is the open one: the rows stay the same whichever is open.
+        let w = paint::text(str_of(tab, "label"), 14.0 * k, 650, tw, false)?.width.max(t.width) + 20.0 * k;
+        if x + w > if down == 0.0 { x1 - 26.0 * k } else { x1 } {
+            (x, down) = (x0 + 36.0 * k, down + 36.0 * k); // the next row; the first one ends before the cross
         }
-        pen.text(&t, x + 10.0 * k, mg + 30.0 * k - t.height / 2.0, pen.solid(white(if on { 0.97 } else { 0.62 })));
-        hits.push((Hot::Tab(i), (x, mg + 13.0 * k, w, 34.0 * k)));
+        if on || hot {
+            pen.round_rect(x, mg + 15.0 * k + down, w, 30.0 * k, 15.0 * k, pen.solid(white(if on { 0.13 } else { 0.06 })));
+        }
+        pen.text(&t, x + (w - t.width) / 2.0, mg + 30.0 * k + down - t.height / 2.0, pen.solid(white(if on { 0.97 } else { 0.62 })));
+        hits.push((Hot::Tab(i), (x, mg + 13.0 * k + down, w, 34.0 * k)));
         x += w + 4.0 * k;
     }
     let (cx, cy, d) = (x1 - 6.0 * k, mg + 30.0 * k, 4.5 * k);
@@ -267,7 +271,7 @@ fn draw(data: &Value, h: f32, scroll: f32, hover: Option<Hot>, sure: Option<Hot>
     pen.line(paint::v(cx + d, cy - d), paint::v(cx - d, cy + d), white(0.75), 1.6 * k);
     hits.push((Hot::Close, (cx - 16.0 * k, cy - 16.0 * k, 32.0 * k, 32.0 * k)));
 
-    let mut y = mg + HEAD * k;
+    let mut y = mg + HEAD * k + down;
     if data.is_null() {
         let t = paint::text("One moment…", 13.5 * k, 500, tw, false)?;
         pen.text(&t, x0, y, pen.solid(white(0.55)));
@@ -465,6 +469,25 @@ mod tests {
             assert!(r.0 >= MARGIN && r.1 >= MARGIN && r.0 + r.2 <= MARGIN + W && r.1 + r.3 <= MARGIN + H, "{a:?}");
             for (b, o) in &hits[i + 1..] {
                 assert!(r.0 + r.2 <= o.0 || o.0 + o.2 <= r.0 || r.1 + r.3 <= o.1 || o.1 + o.3 <= r.1, "{a:?} {b:?}");
+            }
+        }
+    }
+
+    /// 2026-12-23: with seven tabs in one row "Memory" and "Agents" were outside the panel, and "Modes" lay on the cross.
+    #[test]
+    fn every_tab_of_the_bridge_can_be_clicked() {
+        let mut data = sample(40);
+        let names = ["Activity", "Saved jobs", "Projects", "Skills", "Tools", "Modes", "Memory", "Agents"];
+        data["tabs"] = names.iter().map(|n| json!({"id": n, "label": n})).collect();
+        for on in names {
+            data["tab"] = json!(on);
+            let (hits, _) = drawn(&data, 0.0, None);
+            assert_eq!(hits.iter().filter(|h| matches!(h.0, Hot::Tab(_))).count(), names.len());
+            for (i, (a, r)) in hits.iter().enumerate() {
+                assert!(r.0 >= MARGIN && r.0 + r.2 <= MARGIN + W, "{a:?} {r:?}");
+                for (b, o) in &hits[i + 1..] {
+                    assert!(r.0 + r.2 <= o.0 || o.0 + o.2 <= r.0 || r.1 + r.3 <= o.1 || o.1 + o.3 <= r.1, "{a:?} {b:?}");
+                }
             }
         }
     }

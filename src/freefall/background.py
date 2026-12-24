@@ -89,17 +89,20 @@ class Worker(OffScreen):
 
     async def _reply(self) -> str:
         text = self.planner.messages("", [])[1]["content"][1]["text"]
-        messages = [Message("system", system_for(self.goal)), Message("user", text)]
-        how = {"thinking": os.environ.get("ECHO_PLAN_THINKING", "low")} if "thinking" in inspect.signature(self.provider.stream).parameters else {}
+        return await self._talk(self.provider, [Message("system", system_for(self.goal)), Message("user", text)])
+
+    async def _talk(self, provider, messages: list[Message], first_s: float = FIRST_WORD_S, max_tokens: int = 3000) -> str:
+        """The whole answer. A busy or slow server is asked twice more. `first_s`: the longest silence."""
+        how = {"thinking": os.environ.get("ECHO_PLAN_THINKING", "low")} if "thinking" in inspect.signature(provider.stream).parameters else {}
         for left in (2, 1, 0):
-            out, chunks = "", self.provider.stream(messages, max_tokens=3000, **how).__aiter__()
+            out, chunks = "", provider.stream(messages, max_tokens=max_tokens, **how).__aiter__()
             try:
                 while True:
-                    async with asyncio.timeout(FIRST_WORD_S):
+                    async with asyncio.timeout(first_s):
                         chunk = await anext(chunks)
                     out = str(chunk) if getattr(chunk, "offset", None) == 0 and out else out + chunk
             except StopAsyncIteration:
-                if getattr(getattr(self.provider, "timing", None), "truncated", False) and not out.endswith("\n"):
+                if getattr(getattr(provider, "timing", None), "truncated", False) and not out.endswith("\n"):
                     out = out.rpartition("\n")[0]  # the last line was cut off: `file.move "a" "b` may mean anything
                 return out
             except (ProviderError, TimeoutError, OSError) as exc:
@@ -178,7 +181,20 @@ class Worker(OffScreen):
 
 # ---------------------------------------------------------------- the program
 
-async def serve(read: Callable[[], str], write: Callable[[dict], None], provider=None) -> None:
+async def job(text: str, ask, doing, provider=None) -> tuple[str, str]:
+    """A saved job, from its words."""
+    if provider is None:
+        from .config import load_config
+
+        route = router.Route(load_config())
+        if why := route.blocked():
+            return "failed", why
+        provider = route.get(goal=text)
+    return await Worker(text, provider, Side(text, ask, doing)).run()
+
+
+async def serve(read: Callable[[], str], write: Callable[[dict], None], provider=None, work=None, answer_s: float = ANSWER_S) -> None:
+    """`work(text, ask, doing)` does it, a saved job when not given. `ask` answers None when nobody did in `answer_s`."""
     loop, asked = asyncio.get_running_loop(), {}
     first: asyncio.Future = loop.create_future()
 
@@ -186,7 +202,7 @@ async def serve(read: Callable[[], str], write: Callable[[dict], None], provider
         if "text" in msg and not first.done():
             first.set_result(str(msg["text"]))
         elif (fut := asked.get(str(msg.get("answer", "")))) is not None and not fut.done():
-            fut.set_result(msg.get("yes") is True)
+            fut.set_result(None if msg.get("yes", False) is None else msg.get("yes") is True)
 
     def listen() -> None:
         while line := read():
@@ -200,35 +216,32 @@ async def serve(read: Callable[[], str], write: Callable[[dict], None], provider
 
     threading.Thread(target=listen, daemon=True).start()
 
-    async def ask(text: str) -> bool:
+    async def ask(text: str) -> bool | None:
         key = uuid.uuid4().hex[:12]
         asked[key] = fut = loop.create_future()
-        write({"ev": "ask", "id": key, "text": text, "seconds": ANSWER_S})
+        write({"ev": "ask", "id": key, "text": text, "seconds": answer_s})
         try:
-            async with asyncio.timeout(ANSWER_S):
+            async with asyncio.timeout(answer_s):
                 return await fut
         except TimeoutError:
-            return False
+            return None
         finally:
             del asked[key]
 
     text = await first
     modes.follow()
-    if provider is None:
-        from .config import load_config
 
-        route = router.Route(load_config())
-        if why := route.blocked():
-            return write({"ev": "end", "state": "failed", "text": why})
-        provider = route.get(goal=text)
+    def doing(what: str) -> None:
+        write({"ev": "doing", "text": what})
+
     try:
-        state, said = await Worker(text, provider, Side(text, ask, lambda what: write({"ev": "doing", "text": what}))).run()
+        state, said = await (work(text, ask, doing) if work else job(text, ask, doing, provider))
     finally:
         await connected.close()
     write({"ev": "end", "state": state, "text": said})
 
 
-def main() -> None:
+def main(work=None, answer_s: float = ANSWER_S) -> None:
     out, sys.stdout = sys.stdout, sys.stderr  # only our lines go to the bridge
 
     def write(msg: dict) -> None:
@@ -236,7 +249,7 @@ def main() -> None:
         out.flush()
 
     try:
-        asyncio.run(serve(sys.stdin.readline, write))
+        asyncio.run(serve(sys.stdin.readline, write, work=work, answer_s=answer_s))
     except Exception as exc:  # noqa: BLE001 - the bridge tells the user
         write({"ev": "end", "state": "failed", "text": plain_failure(exc)[0]})
     sys.stderr.flush()

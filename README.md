@@ -44,6 +44,14 @@ Say or type when and what: "Every weekday at 8, open my mail and calendar." Echo
 
 A job that only works with your files or connected tools ("every day at 6, move my screenshots to Pictures") runs at its time in the background, up to three at once, while you go on working. A job that needs the screen never takes the mouse while you use the PC: it waits until the mouse and keyboard have been still for a minute. Everything that asks first still asks, on the PC and on the phone. If a job can't start within 15 minutes, or the PC was off, asleep or locked, Echo skips that run and tells you. The PC must be on and Echo running.
 
+### Projects: work with many steps
+
+Say or type "Start a project:" and what you want: "Start a project: a guide to home batteries, 1,500 words, with a price table as a CSV." Echo splits it into stages, does them one after the other in the background, checks each result (length, sections, number of rows) and reviews the whole at the end. The files are in **Documents, Echo Projects**.
+
+Ask "How is my project going?", or say "Stop my project", "Go on with my project", "In my batteries project, make the introduction shorter" or "Go back to version 1". **Projects** in the cloud's menu or on the phone shows the same with buttons. Every version is kept. If the PC restarts, Echo goes on where it was. A file you changed yourself is never overwritten without a copy of your version.
+
+A project writes text files: Markdown, plain text, CSV, HTML, JSON and similar. It can read files on your PC and use your connected tools; reading a file you didn't name asks first. It has no web browser. A stage that needs an app waits until you tap **Do it now**, and the panel shows you all of what Echo will do. Planning and review use the stronger model. Echo asks before a project costs more than about $1, and your daily limit counts too.
+
 ### Learn how to do it yourself
 
 Say or type "Show me how to ..." or "Walk me through ...". Echo outlines the control you need, with an arrow and a short note, and never clicks. When you have done the step it looks again and shows the next one. Press Esc twice to stop. Each step is a look at the screen by your AI provider, so it costs about as much as doing the task.

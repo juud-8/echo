@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import threading
 
 import pytest
 
@@ -291,12 +292,9 @@ def test_the_worker_in_the_background_follows_the_mode(mode, monkeypatch):
         said, lines = [], iter([json.dumps({"text": "Tidy my desktop"})])
 
         def read():
-            import time
-
             for ln in lines:
                 return ln
-            time.sleep(60)
-            return ""
+            threading.Event().wait()  # never "": that means the bridge is gone, and ends this whole process
 
         asyncio.run(background.serve(read, said.append))
         return said[-1]

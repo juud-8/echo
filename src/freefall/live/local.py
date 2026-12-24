@@ -762,6 +762,11 @@ class LocalLiveBackend:
     async def _start(self, goal: str) -> None:
         if not goal:
             return
+        from .. import projects
+
+        if (said := projects.take(goal)) is not None:  # "start a project: ...": the bridge does it, in the background
+            await self._say(said)
+            return
         self_action = classify_self_control(goal)
         if self_action is not None:
             await self._handle_self_control(self_action)

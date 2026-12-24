@@ -29,6 +29,7 @@ from websockets.http11 import Request, Response
 import panel
 import phone_web
 import connected_tools
+import project_jobs
 import saved_jobs
 import skills
 from freefall_service import FreefallService
@@ -324,6 +325,7 @@ class Hub:
         self.last_say = ""
         self.activity = panel.activity.Activity(panel.FOLDER)
         self.jobs = saved_jobs.SavedJobs(self)
+        self.projects = project_jobs.Projects(self)
         self.tools = connected_tools.Tools(self)
         self.skills = skills.Skills(self)
         self.mode_store = panel.modes.ModeStore()
@@ -393,8 +395,9 @@ class Hub:
                 return  # an answer, or one more detail, for the request that runs
             if now["by"] == "voice" and not (self.live_working or self.busy):
                 self.activity.drop()  # talk that Echo did not act on
-            if by != "schedule" and now["text"] != panel.activity.clean(text):
+            if by not in ("schedule", "project") and now["text"] != panel.activity.clean(text):
                 self.jobs.finished(False, "You asked for something else.")
+                self.projects.finished(False, "You asked for something else.")
         self.activity.begin(text, by)
         if hasattr(self, "ledger") and hasattr(self, "team"):
             import tidy as bridge_tidy
@@ -407,6 +410,7 @@ class Hub:
         result = result or ("Done." if ok else "Stopped.")
         if self.activity.end(ok, result) is not None:
             self.jobs.finished(ok, result)
+            self.projects.finished(ok, result)
             if hasattr(self, "team"):
                 self.team.release_ui()
             if hasattr(self, "mode_store") and self.mode_store.load().get("auto_tidy"):
@@ -415,6 +419,7 @@ class Hub:
                 await bridge_tidy.tidy_now(self, restore_focus=True)
             await self.panel_changed("activity")
             await self.panel_changed("jobs")
+            await self.panel_changed("projects")
             await self.panel_changed("agents")
 
     async def panel_changed(self, tab: str) -> None:
@@ -638,7 +643,7 @@ class Hub:
                 self.keep_question(ask_msg, 180)
                 await self.broadcast(ask_msg)
         elif kind == "stopped":
-            self.jobs.stop_quiet()  # Esc twice stops everything
+            self.stop_background()  # Esc twice stops everything
             self.last_say, self.asking = "", None
             await self.log_end(False)
             if tid:
@@ -871,6 +876,15 @@ class Hub:
         if not text:
             await c.send({"type": "error", "message": "task.start needs text"})
             return
+        said = project_jobs.projects.take(text, self.projects.folder) if getattr(c, "by", "") not in ("schedule", "project") else None
+        if said is not None:  # "start a project: ...", "how is my project going?"
+            self.activity.add(text, "pc" if c.local else "phone", True, said)
+            if c.local:
+                await c.send({"type": "note", "text": said})
+            await c.send({"type": "task.done", "id": tid, "ok": True, "summary": said})
+            await self.panel_changed("projects")
+            await self.panel_changed("activity")
+            return
         sc = classify_self_control(text)
         if sc is not None:
             await self._apply_self_control(sc)
@@ -904,7 +918,7 @@ class Hub:
             await self.panel_changed("agents")
             await c.send({"type": "task.done", "id": tid, "ok": True, "summary": f"Curator found {len(drafts)} draft(s)."})
             return
-        kept = saved_jobs.jobs.take(text, self.jobs.folder) if getattr(c, "by", "") != "schedule" else None
+        kept = saved_jobs.jobs.take(text, self.jobs.folder) if getattr(c, "by", "") not in ("schedule", "project") else None
         if kept is not None:  # "every weekday at 8, open my mail": for later, not for now
             self.activity.add(text, "pc" if c.local else "phone", kept.startswith("Saved."), kept)
             if c.local:
@@ -1003,10 +1017,15 @@ class Hub:
 
         self._pause_expiry_task = loop.create_task(_expire())
 
+    def stop_background(self) -> bool:
+        """The saved jobs and the project that run without the screen."""
+        jobs, project = self.jobs.stop_quiet(), self.projects.stop()
+        return jobs or project
+
     def stop_task(self, reason: str) -> bool:
         if self.ff is not None:
             if not self.busy and not getattr(self, "paused", False) and not self.live_working:
-                return self.jobs.stop_quiet()  # nothing on the screen: then it is meant for these
+                return self.stop_background()  # nothing on the screen: then it is meant for these
             self.paused = False
             self._cancel_pause_expiry()
             log.info("Stopping task %s (%s)", self.task_id, reason)
@@ -1028,7 +1047,7 @@ class Hub:
         """Esc twice on the PC (hook thread)."""
         if self.loop:
             self.loop.call_soon_threadsafe(self.stop_task, "Esc twice on the PC")
-            self.loop.call_soon_threadsafe(self.jobs.stop_quiet)
+            self.loop.call_soon_threadsafe(self.stop_background)
 
     # --- screen stream ----------------------------------------------------
     async def stream(self, c: Client) -> None:
@@ -1097,7 +1116,7 @@ class Hub:
                         if (question := self.open_question()) is not None:
                             if not c.local:
                                 await c.send(question)
-                            elif not str(question.get("id", "")).startswith("job-"):  # those are in Saved jobs on the PC
+                            elif not str(question.get("id", "")).startswith(saved_jobs.OURS):  # those are in the panel on the PC
                                 await c.send({k: v for k, v in question.items() if k not in ("picture", "at")})
                     if c.local and not getattr(self, "_announced", False):
                         self._announced = True
@@ -1390,6 +1409,7 @@ async def main() -> None:
     hub.loop = asyncio.get_running_loop()
     hub.update_watch = asyncio.create_task(hub.watch_updates())
     hub.jobs_watch = asyncio.create_task(hub.jobs.loop())
+    hub.projects_watch = asyncio.create_task(hub.projects.loop())
     quit_event = asyncio.Event()
     hub.quit = quit_event.set
     tray = None

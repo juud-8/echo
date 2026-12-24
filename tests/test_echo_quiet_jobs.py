@@ -386,7 +386,7 @@ def test_its_question_reaches_the_phone_and_the_panel(tmp_path, label, yes, wher
         await w.go(EIGHT)
         [card] = w.hub.phones
         assert card["type"] == "confirm.request" and "Use send in mail? to: dana" in card["summary"] and card["countdown_s"] == 300
-        assert "needs your yes or no" in w.hub.notes()[-1] and "Use send in mail" in w.row()["about"]
+        assert "needs your yes or no" in w.hub.notes()[-1] and "Use send in mail" in w.row()["sub"]  # the bar cuts "about" to one line
         await w.press(label, local=where)
         await w.over()
         assert w.hub.phones[-1] | {"confirm_id": ""} == {

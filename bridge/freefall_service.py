@@ -77,6 +77,7 @@ FOLDERS = {
     "ECHO_TOOLS_DIR": str(Path.home() / ".freefall" / "tools"),  # other people's tools the user added
     "ECHO_MODE_DIR": str(Path.home() / ".freefall" / "mode"),  # active preset, auto-tidy, remote GPU config
     "ECHO_MEMORY_DIR": str(Path.home() / ".freefall" / "memory"),  # local markdown / Obsidian-compatible memory
+    "ECHO_PROJECTS_DIR": str(Path.home() / ".freefall" / "projects"),  # what Echo knows about long work; the results are in Documents
     "ECHO_CURATOR_DIR": str(Path.home() / ".freefall" / "curator"),  # idle-time self-improvement drafts
 }
 BOOT = (

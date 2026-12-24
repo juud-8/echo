@@ -32,6 +32,7 @@ LATE = 15 * 60  # seconds a job may wait for its turn
 AWAY = int(os.environ.get("ECHO_JOBS_AWAY", "60"))  # seconds without mouse or keyboard before Echo takes them
 OFF = "the PC was off or asleep, or Echo wasn't running"
 AT_ONCE = 3  # jobs in the background at the same time
+OURS = ("job-", "project-")  # questions from the background: on the PC they are in the panel
 log = logging.getLogger("bridge")
 
 
@@ -83,7 +84,7 @@ class SavedJobs:
         self.worker, self.tools = worker, tools
         self.quiet: dict[str, asyncio.Task] = {}  # job id: it runs in the background
         self.doing: dict[str, str] = {}
-        self.asks: dict[str, tuple[dict, float, asyncio.Future, str]] = {}  # job id: the card, until when, the answer, the question
+        self.asks: dict[str, tuple[dict, float, asyncio.Future, str]] = {}  # job id, or "project-<id>": the card, until when, the answer, the question
         self.slots = asyncio.Semaphore(AT_ONCE)
         self.waiting: dict[str, tuple[float, str]] = {}  # job id: when it was due, what it waits for
         self.running: str | None = None
@@ -174,7 +175,7 @@ class SavedJobs:
             await self.hub.panel_changed("jobs")
 
         async def ask(question: str, seconds: float) -> bool:
-            return await self._ask(job_id, text, question, seconds)
+            return await self.ask(job_id, question, seconds, f"your saved job “{_short(text)}”") is True
 
         try:
             async with self.slots:
@@ -216,26 +217,27 @@ class SavedJobs:
             task.cancel()
         return bool(self.quiet)
 
-    # A question from the background: a card on the phone, two buttons in the Saved jobs tab.
-    async def _ask(self, job_id: str, text: str, question: str, seconds: float) -> bool:
+    # A question from the background: a card on the phone, two buttons in the Saved jobs or the Projects tab.
+    async def ask(self, about: str, question: str, seconds: float, whose: str, where: str = "Saved jobs", tab: str = "jobs") -> bool | None:
+        """`about`: a job's id, or "project-<id>". None when nobody answered."""
         key, answer = uuid.uuid4().hex[:12], asyncio.get_running_loop().create_future()
-        msg = {"type": "confirm.request", "id": f"job-{job_id}", "confirm_id": key, "summary": f"{question} (For your saved job “{_short(text)}”.)"}
+        msg = {"type": "confirm.request", "id": about if about.startswith("project-") else f"job-{about}", "confirm_id": key, "summary": f"{question} (For {whose}.)"}
         free = self.hub.open_question() is None
-        self.asks[job_id] = (msg, time.monotonic() + seconds, answer, question)
+        self.asks[about] = (msg, time.monotonic() + seconds, answer, question)
         if free:
             await self.hub.broadcast_phones({**msg, "countdown_s": round(seconds)})
-        await self.hub.broadcast_local({"type": "note", "text": f"Your saved job “{_short(text)}” needs your yes or no. Open Saved jobs in my menu."})
-        await self.hub.panel_changed("jobs")
-        yes, by = False, "stop"
+        await self.hub.broadcast_local({"type": "note", "text": f"{jobs.upper(whose)} needs your yes or no. Open {where} in my menu."})
+        await self.hub.panel_changed(tab)
+        yes, by = None, "stop"
         try:
             yes, by = await asyncio.wait_for(answer, seconds)
         except TimeoutError:
             by = "timeout"
         finally:
-            del self.asks[job_id]
-            await self.hub.broadcast_phones({"type": "confirm.resolved", "id": msg["id"], "confirm_id": key, "approved": yes, "by": by})
+            del self.asks[about]
+            await self.hub.broadcast_phones({"type": "confirm.resolved", "id": msg["id"], "confirm_id": key, "approved": yes is True, "by": by})
             await self.ask_again()
-        await self.hub.panel_changed("jobs")
+        await self.hub.panel_changed(tab)
         return yes
 
     def question(self) -> dict | None:
@@ -247,7 +249,7 @@ class SavedJobs:
 
     async def ask_again(self) -> None:
         """Another question was answered: now there is room for ours."""
-        if (msg := self.hub.open_question()) is not None and str(msg.get("id", "")).startswith("job-"):
+        if (msg := self.hub.open_question()) is not None and str(msg.get("id", "")).startswith(OURS):
             await self.hub.broadcast_phones(msg)
 
     def answer(self, key: str, yes: bool, by: str) -> bool:
@@ -348,7 +350,7 @@ class SavedJobs:
             about, tone = "", ""
             asks = self.asks.get(job.id)
             if asks:
-                about, tone = asks[3], "wait"
+                when, about, tone = asks[3], when, "wait"  # the question in full: the bar cuts "about" to one line
             elif job.id in self.quiet:
                 about, tone = f"In the background: {self.doing.get(job.id, 'Thinking…')}", "wait"
             elif job.id == self.running:
@@ -360,7 +362,7 @@ class SavedJobs:
             elif job.last:
                 about = f"Last run {jobs.day_name(job.last, now)} at {jobs.clock(job.last)}" + (f": {job.result}" if job.result else "")
                 tone = {True: "ok", False: "bad"}.get(job.ok, "")
-            if job.at:
+            if job.at and not asks:
                 when += " · paused" if not job.on else f" · next {jobs.day_name(coming, now)}" if coming else ""
 
             def button(label: str, kind: str, _id: str = job.id, **more) -> dict:

@@ -146,7 +146,7 @@ def test_the_bridge_holds_the_session_while_the_user_shows_something(tmp_path, m
     first, held, sent, last = asyncio.run(go())
     assert first["rows"][0]["text"] == "Watching you: make an invoice" and [b["label"] for b in first["rows"][0]["buttons"]] == ["Done", "Cancel"]
     assert held == [] and sent == [{"op": "live", "on": False}] and last["rows"] == []
-    assert [t["label"] for t in last["tabs"]] == ["Activity", "Saved jobs", "Skills", "Tools", "Modes", "Memory", "Agents"]
+    assert [t["label"] for t in last["tabs"]] == ["Activity", "Saved jobs", "Projects", "Skills", "Tools", "Modes", "Memory", "Agents"]
 
 
 def test_a_job_the_user_showed_uses_the_screen(tmp_path):
@@ -170,7 +170,7 @@ def test_what_waits_for_an_answer_is_on_top(tmp_path):
     j.folder, j.now, j.waiting, j.quiet, j.doing, j.running = folder, lambda: 1.8e9, {}, {}, {}, None
     j.asks = {late.id: ({"confirm_id": "c1"}, 0.0, None, "Move 3 files?")}
     rows = j.tab()["rows"]
-    assert rows[0]["about"] == "Move 3 files?" and [b["label"] for b in rows[0]["buttons"]][:2] == ["Allow", "Don't allow"]
+    assert rows[0]["sub"] == "Move 3 files?" and rows[0]["about"].startswith("Every day at 9:00") and [b["label"] for b in rows[0]["buttons"]][:2] == ["Allow", "Don't allow"]
 
 
 def test_the_installer_ships_every_module_the_bridge_needs():

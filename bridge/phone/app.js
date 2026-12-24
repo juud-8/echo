@@ -170,7 +170,7 @@ function onMessage(m) {
     case "task.paused": paused = !!m.paused; if (m.detail) $("label").textContent = m.detail; break;
     case "task.done":
       busy = paused = false; $("label").textContent = ""; $("choices").hidden = true;
-      if (!String(confirmFor).startsWith("job-")) closeConfirm(); // a saved job in the background still waits
+      if (!/^(job|project)-/.test(String(confirmFor))) closeConfirm(); // a saved job or a project in the background still waits
       say(m.summary || (m.ok ? "Done." : "That didn't work."), m.ok ? "" : "bad");
       break;
     case "say": say(m.text); break;
