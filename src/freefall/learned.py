@@ -105,6 +105,54 @@ class Learned(AppStore):
             self._write_personal(left)
         return True
 
+    def rename(self, which: str, new_name: str) -> bool:
+        clean_name = " ".join((new_name or "").strip().split())[:80]
+        if not clean_name:
+            return False
+        with self._locked():
+            have = self.read_personal()
+            changed = False
+            for w in have:
+                if key(w) == which:
+                    w["name"] = clean_name
+                    w["task"] = clean_name
+                    changed = True
+                    break
+            if changed:
+                self._write_personal(have)
+        return changed
+
+    def update_step(self, which: str, index: int, new_step: str) -> bool:
+        step = (new_step or "").strip()
+        if not step or "\n" in step:
+            return False
+        with self._locked():
+            have = self.read_personal()
+            for w in have:
+                if key(w) == which:
+                    steps = list(w.get("steps") or [])
+                    if 0 <= index < len(steps):
+                        steps[index] = step
+                        w["steps"] = steps
+                        self._write_personal(have)
+                        return True
+                    return False
+        return False
+
+    def delete_step(self, which: str, index: int) -> bool:
+        with self._locked():
+            have = self.read_personal()
+            for w in have:
+                if key(w) == which:
+                    steps = list(w.get("steps") or [])
+                    if len(steps) > 1 and 0 <= index < len(steps):
+                        steps.pop(index)
+                        w["steps"] = steps
+                        self._write_personal(have)
+                        return True
+                    return False
+        return False
+
     def taught(self, request: str) -> tuple[dict[str, Any], list[str] | None] | None:
         """The task the user showed under this name, and what they said for its gaps (None: too little)."""
         if not isinstance(request, str) or "\n" in request:

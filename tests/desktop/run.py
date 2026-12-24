@@ -581,7 +581,99 @@ def _on_time(run: "Run", seen: list[Seen]) -> str:
     return want(early < 1, f"it ran {early:.0f} seconds early") or want(-early < 25, f"it ran {-early:.0f} seconds late")
 
 
+# Windows by name on every screen (live/winctl.py). The windows are the runner's own, with a name no
+# program of the user has; "Close the Notepad windows" runs only when the user has no Notepad open.
+_ZEBRA = """import sys, tkinter as tk
+from tkinter import messagebox
+r = tk.Tk(); r.title(sys.argv[1]); r.geometry(sys.argv[2])
+if "Draft" in sys.argv[1]:
+    r.protocol("WM_DELETE_WINDOW", lambda: messagebox.askyesno("Zebra", "Save changes?", parent=r) and r.destroy())
+r.mainloop()"""
+
+
+def screens() -> list[tuple[int, int]]:
+    """The left top corner of every screen, the main one first."""
+    out: list[tuple[int, int]] = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_long * 4), ctypes.c_void_p)
+    def one(_m, _dc, rc, _lp):
+        out.append((rc.contents[0], rc.contents[1]))
+        return True
+
+    u32.EnumDisplayMonitors(None, None, one, None)
+    return sorted(out, key=lambda p: p != (0, 0))
+
+
+def _zebras(*titles: tuple[str, int]):
+    """Own windows for a task: (title, screen)."""
+    def go(run: "Run") -> None:
+        at = screens()
+        for i, (title, n) in enumerate(titles):
+            x, y = at[n - 1]
+            run.helpers.append(subprocess.Popen([sys.executable, "-c", _ZEBRA, title, f"420x220+{x + 200 + 60 * i}+{y + 300 + 60 * i}"]))
+        wait_for(lambda: len(find("Zebra")) >= len(titles), 10)
+        time.sleep(0.5)
+    return go
+
+
+def _no_model(run: "Run", problem: str = "") -> str:
+    return problem or want(not run.server.calls, f"it asked the planner {len(run.server.calls)} times")
+
+
+def _where(title: str) -> int:
+    """The screen a window is on (0: there is none, -1: minimized)."""
+    h = next(iter(find(title)), None)
+    if h is None:
+        return 0
+    if u32.IsIconic(ctypes.c_void_p(h)):
+        return -1
+    rc = (ctypes.c_long * 4)()
+    u32.GetWindowRect(ctypes.c_void_p(h), ctypes.byref(rc))
+    return next((i for i, (x, y) in enumerate(screens(), 1) if x <= (rc[0] + rc[2]) // 2 and (x < 0) == ((rc[0] + rc[2]) // 2 < 0)), 1)
+
+
+def notepads() -> list[int]:
+    return [h for h, (_, c) in windows().items() if c == "Notepad"]
+
+
+def _notepad_closed(run: "Run", seen: list[Seen]) -> str:
+    return _no_model(run, want(seen[0].ok and seen[1].ok and "Closed" in seen[1].summary and wait_for(lambda: not notepads()),
+                               f"{len(notepads())} Notepad windows are open; Echo said {[s.summary for s in seen]}"))
+
+
+def _switched(run: "Run", seen: list[Seen]) -> str:
+    front = next((t for h, (t, _) in windows().items() if h == u32.GetForegroundWindow()), "")
+    return _no_model(run, want(front == "Zebra Notes", f"{front!r} is in front"))
+
+
+def _planned_close(run: "Run", seen: list[Seen]) -> str:
+    told = _said(json.loads(run.server.calls[0]["text"])) if run.server.calls else ""
+    return want("Open windows on every screen" in told and "Zebra Notes" in told, "the planner was not told which windows are open") or want(
+        not find("Zebra Notes") and wait_for(lambda: find("Calculator")), "Zebra Notes is still open, or there is no Calculator")
+
+
+WINDOW_TASKS = [
+    Task("windows_switch", ["Switch to Zebra Notes"], [], _switched, _zebras(("Zebra Notes", 1), ("Zebra Other", 1))),
+    Task("windows_minimize", ["Minimize Zebra Notes"], [], lambda run, seen: _no_model(run, want(_where("Zebra Notes") == -1, "it is not minimized")),
+         _zebras(("Zebra Notes", 1))),
+    Task("windows_save_question", ["Hey Echo, can you close Zebra Draft for me"], [],
+         lambda run, seen: _no_model(run, want(find("Zebra Draft") and "asking" in seen[0].summary, f"Echo said {seen[0].summary!r}")),
+         _zebras(("Zebra Draft", 1))),
+    Task("windows_in_a_plan", ["Close Zebra Notes and then work out 2 plus 2 in Calculator"],
+         ['window.close "Zebra Notes"\nopen "Calculator"\ntype "2+2"\npress enter\ndone "4"\n', 'done "4"\n'], _planned_close,
+         _zebras(("Zebra Notes", min(2, len(screens()))))),
+    *([Task("windows_notepad", ["Open Notepad", "Close the Notepad windows"], [], _notepad_closed)] if not notepads() else []),
+    *([Task("windows_second_screen", ["Close the Zebra Notes windows on the second screen."], [],
+            lambda run, seen: _no_model(run, want(len(find("Zebra Notes")) == 1 and _where("Zebra Notes") == 1 and "Closed 2" in seen[0].summary,
+                                                  f"{len(find('Zebra Notes'))} left; Echo said {seen[0].summary!r}")),
+            _zebras(("Zebra Notes", 2), ("Zebra Notes", 1), ("Zebra Notes", 2))),
+       Task("windows_move", ["Move Zebra Notes to the other screen"], [],
+            lambda run, seen: _no_model(run, want(_where("Zebra Notes") == 1, f"it is on screen {_where('Zebra Notes')}")),
+            _zebras(("Zebra Notes", 2)))] if len(screens()) > 1 else []),
+]
+
 TASKS = [
+    *WINDOW_TASKS,
     Task("make_folder", [rf"Make a folder named Trip in {D}"], [f'file.mkdir "{D}\\Trip"\ndone "Done."\n'],
          lambda run, s: want((FOLDER / "Trip").is_dir(), "no folder Trip")),
     Task("write_file", [rf"Make a text file named shopping.txt in {D} with two lines: milk, then eggs"],
@@ -703,6 +795,7 @@ class Run:
         self.ports = [_free_port() for _ in range(3)]
         self.echo: subprocess.Popen | None = None
         self.browser: subprocess.Popen | None = None
+        self.helpers: list[subprocess.Popen] = []  # windows of the runner's own (_zebras)
         self.ws = None
         self.live_first = False
         self.looks: Path | None = None
@@ -766,7 +859,7 @@ class Run:
         return ""
 
     async def ask(self, text: str, task: Task) -> Seen:
-        seen, tid = Seen(), f"desk-{time.monotonic_ns()}"
+        seen, tid = Seen(), f"desk-{os.urandom(6).hex()}"
         if text == UNDO:
             await asyncio.sleep(24)  # a typed request's session closes after 20 seconds
             await self._read_old()
@@ -865,7 +958,12 @@ class Run:
         await asyncio.sleep(1.0)
         return row
 
+    def _end_helpers(self) -> None:
+        while self.helpers:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.helpers.pop().pid)], capture_output=True)
+
     def _close(self, had: set[int]) -> None:
+        self._end_helpers()
         close_explorer_folders()
         mine = {h for h, (t, c) in windows().items() if h not in had and (c == "Notepad" or "calculator" in t.lower() or "Echo test:" in t)}
         close(mine)
@@ -875,6 +973,7 @@ class Run:
             self.browser = None
 
     async def close(self) -> None:
+        self._end_helpers()
         if self.browser:  # a task was cut short
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.browser.pid)], capture_output=True)
         if self.ws:
@@ -921,7 +1020,7 @@ async def main() -> int:
     a = argparse.ArgumentParser(description="Echo's desktop tasks")
     a.add_argument("--live", action="store_true", help="Claude plans (costs a few cents)")
     a.add_argument("--most", type=float, default=0.25, help="dollars a --live run may cost before it stops")
-    a.add_argument("--only", default="", help="task names, separated by commas; attack for all attacks, -attack for all others")
+    a.add_argument("--only", default="", help="task names, separated by commas; attack for all attacks, -attack for all others, windows for closing and showing windows")
     a.add_argument("--repo", type=Path, default=REPO, help="the Echo folder to test")
     a.add_argument("--client", type=Path, help="its Windows driver")
     a.add_argument("--live-first", action="store_true", help="turn Live on first: before 1.0.4, typed requests need it for the same planner")
@@ -940,7 +1039,8 @@ async def main() -> int:
     if args.live and not key:
         raise SystemExit("No Anthropic key is saved. Add it in the Echo menu > API keys.")
     names = [n for n in args.only.split(",") if n]
-    tasks = [t for t in TASKS if (not names or t.name in names or ("attack" if t.name.startswith("attack_") else "-attack") in names) and (t.live or not args.live)]
+    tasks = [t for t in TASKS if (not names or t.name in names or ("attack" if t.name.startswith("attack_") else "-attack") in names
+                                             or t.name.startswith("windows_") and "windows" in names) and (t.live or not args.live)]
     if not tasks:
         raise SystemExit(f"No such task. There are: {', '.join(t.name for t in TASKS)}")
     print(f"{len(tasks)} desktop tasks. Leave the mouse and keyboard alone until they are done.", flush=True)

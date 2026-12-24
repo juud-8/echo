@@ -54,9 +54,13 @@ def thinking_options(model: str, *, mode_override: str | None = None) -> dict:
     buttons and looped), "off", "medium"/"high", or "model" (its own default)."""
     if not model.startswith("claude-haiku-5"):
         return {}
-    raw = mode_override if mode_override is not None else os.environ.get("FREEFALL_ANTHROPIC_THINKING", "low")
+    raw = (
+        mode_override
+        if mode_override is not None
+        else (os.environ.get("FREEFALL_ANTHROPIC_THINKING") or os.environ.get("ECHO_PLAN_THINKING") or "low")
+    )
     mode = raw.strip().lower()
-    if mode == "off":
+    if mode in ("off", "adaptive_fast"):
         return {"thinking": {"type": "disabled"}}
     if mode in ("low", "medium", "high"):
         return {"thinking": {"type": "adaptive"}, "output_config": {"effort": mode}}

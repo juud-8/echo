@@ -203,6 +203,36 @@ def phone(root: Path, echo_up: bool) -> Line:
     return Line("phone link", "shared with your tailnet" + ("" if echo_up else ", works while Echo is running"))
 
 
+def extras(root: Path) -> list[Line]:
+    """New Echo subsystems: mode preset, remote GPU endpoint, memory/Obsidian, curator, runs hygiene."""
+    out: list[Line] = []
+    try:
+        from . import curator, memory, modes, remote_gpu, tidy
+
+        store = modes.ModeStore()
+        state = store.load()
+        mode = modes.resolve_mode(state["active"])
+        out.append(Line("mode", f"{mode.label} (auto-tidy: {'on' if state.get('auto_tidy') else 'off'})"))
+        if gpu_url := state.get("remote_gpu_url"):
+            ok, msg, _ = remote_gpu.probe_endpoint(gpu_url, timeout_s=1.5)
+            out.append(Line("remote GPU", msg, None if ok else "Check that llama-server/vLLM is running and reachable over Tailscale or HTTPS."))
+        mem_dir = memory.default_folder(state.get("obsidian_vault", ""))
+        mem = memory.MemoryStore(mem_dir)
+        q_count = len(mem.quarantined(50))
+        vault_note = "Obsidian vault linked" if state.get("obsidian_vault") else "local markdown"
+        out.append(Line("memory", f"{vault_note} ({len(mem.recent(100))} notes, {q_count} quarantined)"))
+        cur = curator.Curator()
+        pending = len(cur.list_drafts(status="pending"))
+        out.append(Line("curator", f"{pending} pending self-improvement draft{'s' if pending != 1 else ''}"))
+        runs_dir = root / "runs"
+        empty = sum(1 for p in runs_dir.glob("*.jsonl") if p.stat().st_size == 0) if runs_dir.is_dir() else 0
+        if empty:
+            out.append(Line("runs clutter", f"{empty} empty log file(s) in runs/", "Say 'tidy up' or tap Tidy up in the Modes tab."))
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
 def check(provider: str) -> list[Line]:
     root = echo_root()
     if root is None or sys.platform != "win32":
@@ -216,4 +246,5 @@ def check(provider: str) -> list[Line]:
     for problem in (speech or {}).get("problems", []):  # what the running server found, if that is something else
         if all(line.fix is None for line in lines[1:3]):
             lines.append(Line("speech server", "running, with a problem", str(problem)[:300]))
+    lines.extend(extras(root))
     return lines

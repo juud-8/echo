@@ -271,8 +271,9 @@ class Coach:
 
     async def _beat(self) -> None:
         # Sent as it is: `label` leaves out what it said last, and this also says "still here".
-        await self.s.emit("computer.label.updated", label="Working", detail=f"Step {self.step}: {self.shown[1]}")
-        self.s.status = "Working"
+        # Not "Working": the driver hides the user's cursor then, and it is the user who clicks here.
+        await self.s.emit("computer.label.updated", label="Waiting for you", detail=f"Step {self.step}: {self.shown[1]}")
+        self.s.status = "Waiting for you"
 
     async def _user(self, waits: bool) -> str:
         """Wait until the user did something and the screen is still again. "" when they never did."""

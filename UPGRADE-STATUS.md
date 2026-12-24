@@ -1,6 +1,6 @@
 # Echo upgrade: status
 
-Work order: `ECHO-UPGRADE-PROMPT.md` (one folder up). Branch: `echo-upgrade-1.0.4`, merged into `main` on 22 December 2026.
+Work order: `ECHO-UPGRADE-PROMPT.md` (one folder up). Branch: `echo-upgrade-1.0.4` (note: ahead of `main` at `13ee91f`).
 A fresh session can go on from this file and `git log`.
 
 ## Done
@@ -21,6 +21,8 @@ A fresh session can go on from this file and `git log`.
 | 5.4 | Connected tools: servers the user adds, read-only tools run, others ask first | "Use other people's tools" | Python suite with a real MCP server over both transports, 3 desktop tasks with it, tab drawn for the bar and used at 375 px; no hosted service tried |
 
 | 6 | Phase 2: background jobs, a picture with each question, "show me how", the Skills tab, "watch me" | "Work in the background, show how, learn by watching" | see "Phase 2" |
+| 7 | Modes, escalation router, safe tidy-up ledger, Obsidian-compatible memory with quarantine, Night-Shift curator, specialist team UI lease, remote GPU helper, trusted MCP tools + presets, editable skills, brain exit tail logging, `CLOUD_WIDTH=1280` & thinking env-var sync | "Modes, windows by name, typing only where it belongs, and Paint" | 68/68 across `test_echo_connected.py`, `test_echo_skills_tab.py`, `test_echo_upgrades.py` + related suite |
+| 8 | Typing-in-a-box certainty (`typing_intent.py`, conversational voice self-commands in `local.py`, `"antigravity"` key guard, `type @"Box" "text"`, non-text focus guard) + MS Paint alias in Rust/Python (`open.rs`) + live MS Paint vector-to-mouse-stroke engine & Rocket Ship benchmark (`paint_canvas.py`, `paint.draw`) | the same commit, rebuilt `Echo.exe` & `freefall-windows.exe` | Python suite (104/104 across typing/Paint/upgrades/instant) + Rust `open` tests (16/16) + release build |
 
 ## Not tested yet
 
@@ -111,6 +113,7 @@ Not done: opening the right document by itself, dragging, and lessons that need 
 | After the phone remote and connected tools (5.3, 5.4) | 5,454 + 717 + 16 parity + 4 linear | 0 | 157 |
 | After the fixes from the run with Claude | 5,478 + 717 + 16 parity | 4 linear | 156 |
 | After Phase 2 | 5,619 + 717 + 16 parity | 2, see below, and 4 linear | 155 |
+| After modes, windows, typing and Paint | 6,485 | 0 | 154 |
 
 The two failures of the last row: `test_no_wait_for` found two calls of mine that Python 3.11 handles badly; fixed, and the tests of the
 files concerned pass. `test_another_key_just_after_the_prompt…[0.01]` is about 10 ms and passes when it runs alone.
@@ -119,6 +122,10 @@ The rows from "After the merge" to 5.4 were counted while the deny-pattern timin
 original 10 ms, which this PC misses (see Decisions). Its 717, parity and linear tests ran just before a last one-line fix in `agent.py`.
 The count is lower than the baseline's because 1.0.4 removed tests; 26 tests that read files the public
 checkout leaves out now skip with a reason.
+
+That last row is one run of all files together (without the slow timing files). Before it, 24 of these tests failed on the new work: the
+new typing check refused every `type` of a request whose words it did not know (undo and Live's own steps), it did not know the word
+"edit", and the installer left out `bridge/tidy.py`. Fixed in the code, not in the tests.
 
 Rust after Phase 2: 432 passed, 8 failed. Seven are the ones below that need the file that is not public, and `dialog_elements…`. The eighth was a real
 bug from before: the status line could show the same word twice in a row; fixed, with a test for 500 starts, and the Windows tests pass again (130).

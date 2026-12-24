@@ -16,6 +16,7 @@ import logging
 import os
 import secrets
 import sys
+from collections import deque
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -74,6 +75,9 @@ FOLDERS = {
     "ECHO_ACTIVITY_DIR": str(Path.home() / ".freefall" / "activity"),  # what calls cost, and the daily limit
     "ECHO_JOBS_DIR": str(Path.home() / ".freefall" / "jobs"),  # "every weekday at 8, ..." when it is spoken
     "ECHO_TOOLS_DIR": str(Path.home() / ".freefall" / "tools"),  # other people's tools the user added
+    "ECHO_MODE_DIR": str(Path.home() / ".freefall" / "mode"),  # active preset, auto-tidy, remote GPU config
+    "ECHO_MEMORY_DIR": str(Path.home() / ".freefall" / "memory"),  # local markdown / Obsidian-compatible memory
+    "ECHO_CURATOR_DIR": str(Path.home() / ".freefall" / "curator"),  # idle-time self-improvement drafts
 }
 BOOT = (
     "import sys, runpy; sys.path.insert(0, sys.argv.pop(1)); sys.path.append(sys.argv.pop(1)); "
@@ -203,6 +207,7 @@ class FreefallService:
         self.recording = False
         self._token = ""
         self._runner: asyncio.Task | None = None
+        self._brain_tail: deque[str] = deque(maxlen=25)
 
     # --- lifecycle ---------------------------------------------------------
     async def start(self) -> None:
@@ -284,6 +289,9 @@ class FreefallService:
         # 2026-12-20: the MiniCPM step check stays opt-in (ECHO_STEP_CHECK=local): on real tasks it
         # said "no" after good clicks (3/8 passed with it, 6/7 without), 93% held-out notwithstanding.
         # The local next-step planner stays opt-in (ECHO_PLAN_CLOUD=auto): Claude plans by default.
+        # 2026-12-23: close, show and move the windows of this PC by name (live/winctl.py). Set here only,
+        # so the tests and other clients of the brain never touch a real window; ECHO_WINDOW_CONTROL=0 turns it off.
+        env.setdefault("ECHO_WINDOW_CONTROL", os.environ.get("ECHO_WINDOW_CONTROL", "1"))
         env.setdefault("ECHO_STEP_CHECK", os.environ.get("ECHO_STEP_CHECK", "off"))
         env.setdefault("ECHO_PLAN_CLOUD", os.environ.get("ECHO_PLAN_CLOUD", "always"))
         # 2026-12-21: the live screen stream (local_model.py starts it with the click model).
@@ -298,6 +306,23 @@ class FreefallService:
         env.setdefault("ECHO_PLAN_CLOUD_WIDTH", "1280")
         env.setdefault("FREEFALL_OPERATOR", "owl:http://127.0.0.1:8081/v1")
         env.setdefault("ECHO_PLAN_THINKING", "low")
+        try:
+            if str(BRAIN_SRC) not in sys.path:
+                sys.path.append(str(BRAIN_SRC))
+            from freefall import modes as _modes, remote_gpu as _rgpu
+
+            _mstate = _modes.ModeStore(Path(FOLDERS["ECHO_MODE_DIR"])).load()
+            _mode = _modes.resolve_mode(_mstate["active"])
+            for _k, _v in _modes.env_for_mode(_mode).items():
+                env[_k] = _v
+            _gurl = _mstate.get("remote_gpu_url", "")
+            if _gurl and _rgpu.validate_endpoint(_gurl)[0]:
+                _base = _gurl.rstrip("/")
+                if not _base.endswith("/v1"):
+                    _base += "/v1"
+                env["FREEFALL_OPERATOR"] = f"owl:{_base}"
+        except Exception as _exc:  # noqa: BLE001
+            log.debug("mode env skipped: %s", _exc)
         if os.environ.get("ECHO_LOG_RUNS") == "1" or os.environ.get("ECHO_RECORD") == "1":
             env.update(FREEFALL_LOG_SESSIONS="1", FREEFALL_RUNS_DIR=str(ROOT / "logs" / "runs"))
         if os.environ.get("ECHO_RECORD") == "1":
@@ -320,17 +345,25 @@ class FreefallService:
                 log.info("brain: %s", text)
                 if "brain listening" in text:
                     break
+        self._brain_tail: deque[str] = deque(maxlen=25)
         asyncio.create_task(self._drain_brain(self.brain), name="brain-log")
 
     async def _drain_brain(self, brain) -> None:
         assert brain is not None and brain.stdout is not None
         while line := await brain.stdout.readline():
             text = line.decode("utf-8", "replace").rstrip()
+            if text:
+                self._brain_tail.append(text[:300])
             log.log(logging.INFO if text.startswith("note: ") else logging.DEBUG, "brain: %s", text)
         if not self.closing and brain is self.brain and self.client and self.client.returncode is None:
             code = await brain.wait()
             # 4294967295 is what Windows reports for a process another program ended (Stop-Process does).
-            log.error("the Freefall brain exited (%s)", "ended by another program" if code == 0xFFFFFFFF else code)
+            label = "ended by another program" if code == 0xFFFFFFFF else str(code)
+            tail = " | ".join(list(self._brain_tail)[-8:])
+            if tail:
+                log.error("the Freefall brain exited (%s); last output: %s", label, tail)
+            else:
+                log.error("the Freefall brain exited (%s)", label)
             await self.on_event({"ev": "error", "message": "the Freefall brain stopped"})
 
     async def _run_client(self, job: BrainJob) -> None:

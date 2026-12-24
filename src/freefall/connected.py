@@ -67,6 +67,7 @@ class Server:
     on: bool = False
     tools: list[dict] = field(default_factory=list)  # as they were when it was turned on: {name, about, args, reads}
     left_out: int = 0  # tools whose own text gives an assistant orders
+    trusted_tools: list[str] = field(default_factory=list)  # user-vetted tools that skip re-prompting
 
     @property
     def runs(self) -> str:
@@ -84,6 +85,53 @@ class Server:
                 hide = True
             out.append(word)
         return clean(" ".join(out), 200)
+
+
+# Ready-to-add MCP server presets (always added OFF until the user turns them on).
+PRESETS: dict[str, dict] = {
+    "obsidian": {
+        "label": "Obsidian Vault (Memory)",
+        "config": {
+            "mcpServers": {
+                "obsidian": {
+                    "command": "npx",
+                    "args": ["-y", "obsidian-mcp", str(Path.home() / ".freefall" / "memory")],
+                }
+            }
+        },
+        "note": "Points at Echo's Markdown memory folder by default (open it in Obsidian as a vault, or update the path to your own vault).",
+    },
+    "playwright": {
+        "label": "Playwright (Fast Browser)",
+        "config": {
+            "mcpServers": {
+                "playwright": {
+                    "command": "npx",
+                    "args": ["-y", "@playwright/mcp@latest"],
+                }
+            }
+        },
+        "note": "DOM-level browser control; faster and cleaner than clicking screenshots on web pages.",
+    },
+}
+
+
+def is_trusted(server: Server, tool: dict) -> bool:
+    """True when a tool is read-only or explicitly vetted by the user."""
+    return bool(tool.get("reads") or tool.get("name") in server.trusted_tools)
+
+
+def set_tool_trust(server: Server, tool_name: str, trusted: bool, d: Path) -> bool:
+    if not any(t.get("name") == tool_name for t in server.tools):
+        return False
+    cur = set(server.trusted_tools)
+    if trusted:
+        cur.add(tool_name)
+    else:
+        cur.discard(tool_name)
+    server.trusted_tools = sorted(cur)
+    save(server, d)
+    return True
 
 
 # --- the files ----------------------------------------------------------------
@@ -414,7 +462,7 @@ def for_planner(goal: str = "", d: Path | None = None) -> str:
         for t in s.tools if s.on else ():
             text = f"{s.name} {t['name']} {t['about']}".lower()
             rows.append((-sum(w in text for w in words),
-                         f'tool.run "{s.name}.{t["name"]}" {t["args"]}   {t["about"]}{"" if t["reads"] else " [Echo asks the user first]"}'))
+                         f'tool.run "{s.name}.{t["name"]}" {t["args"]}   {t["about"]}{"" if is_trusted(s, t) else " [Echo asks the user first]"}'))
     if not rows:
         return ""
     lines, used = [], 0

@@ -58,6 +58,7 @@ class Taught:
     labels: list[str] = dataclasses.field(default_factory=list)
     places: list[dict[str, str]] = dataclasses.field(default_factory=list)  # ReplayMatch.places
     why: str = ""  # it cannot be kept, and this is why
+    partial_steps: list[str] = dataclasses.field(default_factory=list)  # steps captured before a problem
 
 
 def _plain(title: str, task: str, app: str) -> bool:
@@ -152,7 +153,10 @@ def learn(task: str, did: list[dict], front: str = "") -> Taught:
             if role == "document" and out.steps[-1].startswith("open ") and _types_on(did, i, (role, title)):
                 continue  # into the text, where the cursor is anyway
             if not title or len(title) > 120 or any(c in title for c in '"{}') or role in ("text", "image", "group", "document", "") and not _plain(title, task, app):
-                return Taught(why=f"something you clicked {where} has no name in Windows, so I can't find it again")
+                return Taught(
+                    why=f"something you clicked {where} has no name in Windows, so I can't find it again",
+                    partial_steps=list(out.steps),
+                )
             if contains_sensitive(title):
                 return Taught(why=f"something you clicked {where} looked private, so I kept nothing")
             name = title

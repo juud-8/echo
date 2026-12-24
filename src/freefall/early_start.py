@@ -243,10 +243,17 @@ _NON_VERB_DANGLING = frozenset(
 )
 
 
+# "Open up." is not a whole request: the app's name comes after a breath. Its full stop ended the
+# turn after 360 ms and the name was lost (2026-12-23).
+_TAKES_UP = frozenset({"open", "start", "bring", "pull", "fire", "boot", "close", "shut"})
+
+
 def _ends_dangling(words: list[str]) -> bool:
     if not words:
         return True
     last = words[-1]
+    if last in ("up", "down") and len(words) == 2 and words[0] in _TAKES_UP:
+        return True
     if last not in _DANGLING_END:
         return False
     # "press enter", "click save", "click open", "click search" end in a key/button

@@ -203,7 +203,9 @@ def test_it_says_what_is_new_on_the_screen():
 def test_the_step_shows_in_the_app_too():
     s = Screen(user=[click("New")])
     teach(s, Cloud('show @"New" "Click New"', 'done "Done."'))
-    assert ("computer.label.updated", {"label": "Working", "detail": "Step 1: Click New"}) in s.sent
+    assert ("computer.label.updated", {"label": "Waiting for you", "detail": "Step 1: Click New"}) in s.sent
+    # "Working" would hide the cursor the user has to click with.
+    assert not [d for k, d in s.sent if k in ("label", "computer.label.updated") and "Working" in d.values()]
 
 
 def test_the_same_step_keeps_its_number_when_the_user_did_something_else():

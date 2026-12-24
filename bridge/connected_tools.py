@@ -81,13 +81,45 @@ class Tools:
             rows.append({"text": s.name, "sub": state, "about": s.runs, "tone": tone, "buttons": buttons})
         return {"head": "Connected tools", "rows": rows,
                 "note": "Other programs Echo can ask instead of clicking through a website, such as a calendar. "
-                        + ("Copy a tool's MCP settings or address, then tap Add." if local else "You add them on the PC."),
+                        + ("Copy a tool's MCP settings or address, then tap Add. Presets stay off until turned on." if local else "You add them on the PC."),
                 "empty": "None yet.",
-                "buttons": [{"label": "Add from the clipboard", "send": {"type": "tool.add"}}] if local else []}
+                "buttons": ([{"label": "Add from the clipboard", "send": {"type": "tool.add"}},
+                             {"label": "Add Obsidian preset", "send": {"type": "tool.preset", "id": "obsidian"}},
+                             {"label": "Add Playwright preset", "send": {"type": "tool.preset", "id": "playwright"}}] if local else [])}
 
     async def handle(self, c, kind: str, msg: dict) -> bool:
         """What the tab's buttons send."""
-        if kind == "tool.add" and c.local:
+        if kind == "tool.preset" and c.local:
+            import copy
+            import json as _json
+            from pathlib import Path as _Path
+
+            preset = connected.PRESETS.get(str(msg.get("id", "")))
+            if preset is None:
+                await c.send({"type": "note", "text": "Unknown preset."})
+                return True
+            cfg = copy.deepcopy(preset["config"])
+            if msg.get("id") == "obsidian":
+                store = getattr(self.hub, "mode_store", None)
+                vault = (store.load().get("obsidian_vault", "") if store else "").strip()
+                if vault:
+                    cfg["mcpServers"]["obsidian"]["args"] = ["-y", "obsidian-mcp", str(_Path(vault))]
+            try:
+                added = connected.add(_json.dumps(cfg), self.folder)
+            except (connected.ToolError, OSError) as exc:
+                await c.send({"type": "note", "text": str(exc)})
+                return True
+            for s in added:
+                self._forget(s.id)
+            await c.send({"type": "note", "text": f"Added {preset['label']} (off). {preset['note']}"})
+        elif kind == "tool.trust" and c.local:
+            s = next((s for s in connected.every(self.folder) if s.id == msg.get("id")), None)
+            tool_name = str(msg.get("tool", ""))
+            trusted = bool(msg.get("trusted", True))
+            if s is None or not connected.set_tool_trust(s, tool_name, trusted, self.folder):
+                await c.send({"type": "note", "text": "That tool is gone."})
+                return True
+        elif kind == "tool.add" and c.local:
             try:
                 added = connected.add(self.copied(), self.folder)
             except (connected.ToolError, OSError) as exc:

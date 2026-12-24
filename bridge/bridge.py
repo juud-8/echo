@@ -326,6 +326,12 @@ class Hub:
         self.jobs = saved_jobs.SavedJobs(self)
         self.tools = connected_tools.Tools(self)
         self.skills = skills.Skills(self)
+        self.mode_store = panel.modes.ModeStore()
+        self.trust = panel.modes.SessionTrust()
+        self.ledger = panel.tidy.WindowLedger()
+        self.memory = panel.memory.MemoryStore(panel.memory.default_folder(self.mode_store.load().get("obsidian_vault", "")))
+        self.curator = panel.curator.Curator()
+        self.team = panel.team.TeamCoordinator()
         self.watching = ""  # the task the user is showing Echo ("watch me ...")
         self._last_task_text: str = ""
         self._last_sent: tuple[str, list[str], float] = ("", [], -1e9)
@@ -390,13 +396,26 @@ class Hub:
             if by != "schedule" and now["text"] != panel.activity.clean(text):
                 self.jobs.finished(False, "You asked for something else.")
         self.activity.begin(text, by)
+        if hasattr(self, "ledger") and hasattr(self, "team"):
+            import tidy as bridge_tidy
+
+            self.ledger.begin_task(bridge_tidy.list_windows(), bridge_tidy.foreground_hwnd())
+            role = panel.team.classify_role(text, advisor_mode=self.mode_store.current_mode().read_only)
+            self.team.try_acquire_ui(role, text[:80])
 
     async def log_end(self, ok: bool, result: str = "") -> None:
         result = result or ("Done." if ok else "Stopped.")
         if self.activity.end(ok, result) is not None:
             self.jobs.finished(ok, result)
+            if hasattr(self, "team"):
+                self.team.release_ui()
+            if hasattr(self, "mode_store") and self.mode_store.load().get("auto_tidy"):
+                import tidy as bridge_tidy
+
+                await bridge_tidy.tidy_now(self, restore_focus=True)
             await self.panel_changed("activity")
             await self.panel_changed("jobs")
+            await self.panel_changed("agents")
 
     async def panel_changed(self, tab: str) -> None:
         await self.broadcast({"type": "panel.changed", "tab": tab})
@@ -858,6 +877,33 @@ class Hub:
             if sc in ("hide_bar", "show_bar", "stop_live", "update_echo"):
                 await c.send({"type": "task.done", "id": tid, "ok": True, "summary": "Done."})
                 return
+        if panel.tidy.classify_tidy_command(text):
+            import tidy as bridge_tidy
+
+            res = await bridge_tidy.tidy_now(self)
+            await c.send({"type": "task.done", "id": tid, "ok": True, "summary": (
+                f"Tidied up ({res['closed_windows']} closed, {res['cleared_notes']} notes, {res['pruned_logs']} empty logs)."
+            )})
+            return
+        if (new_mode := panel.modes.classify_mode_command(text)) is not None:
+            spec = self.mode_store.set_mode(new_mode)
+            await self.panel_changed("modes")
+            await c.send({"type": "task.done", "id": tid, "ok": True, "summary": f"Switched to {spec.label} mode."})
+            return
+        if (fact := panel.memory.classify_remember_command(text)) is not None:
+            note = self.memory.remember(fact, source="user")
+            await self.panel_changed("memory")
+            summary = "Saved to quarantine for review." if note.quarantined else "Remembered."
+            await c.send({"type": "task.done", "id": tid, "ok": True, "summary": summary})
+            return
+        if panel.team.classify_role(text) == "curator":
+            names = {str(w.get("name") or w.get("task") or "") for w in self.skills.store.read_personal()}
+            drafts = self.curator.run_pass(self.activity.rows(200), existing_skill_names=names)
+            self.team.last_curator_run = time.time()
+            await self.panel_changed("memory")
+            await self.panel_changed("agents")
+            await c.send({"type": "task.done", "id": tid, "ok": True, "summary": f"Curator found {len(drafts)} draft(s)."})
+            return
         kept = saved_jobs.jobs.take(text, self.jobs.folder) if getattr(c, "by", "") != "schedule" else None
         if kept is not None:  # "every weekday at 8, open my mail": for later, not for now
             self.activity.add(text, "pc" if c.local else "phone", kept.startswith("Saved."), kept)

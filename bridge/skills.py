@@ -72,13 +72,24 @@ class Skills:
 
     async def handle(self, c, kind: str, msg: dict) -> bool:
         """What the tab's buttons send. False: not one of ours."""
-        if kind not in ("skill.when", "skill.schedule", "skill.forget"):
+        if kind not in ("skill.when", "skill.schedule", "skill.forget", "skill.rename", "skill.edit_step", "skill.delete_step"):
             return False
         which = str(msg.get("id", ""))
         wf = self.get(which)
         self.asking.pop(c.local, None)
         if wf is None and which:
             await c.send({"type": "note", "text": "That skill is gone."})
+        elif kind == "skill.rename" and wf is not None:
+            ok = self.store.rename(which, str(msg.get("name", "")))
+            await c.send({"type": "note", "text": "Renamed." if ok else "Could not rename that skill."})
+        elif kind == "skill.edit_step" and wf is not None:
+            idx = msg.get("index")
+            ok = type(idx) is int and self.store.update_step(which, idx, str(msg.get("step", "")))
+            await c.send({"type": "note", "text": "Step updated." if ok else "Could not update that step."})
+        elif kind == "skill.delete_step" and wf is not None:
+            idx = msg.get("index")
+            ok = type(idx) is int and self.store.delete_step(which, idx)
+            await c.send({"type": "note", "text": "Step removed." if ok else "A skill needs at least one step."})
         elif kind == "skill.when" and wf is not None and not wf.get("params"):
             self.asking[c.local] = (which, time.monotonic() + ASKS_S)
         elif kind == "skill.schedule" and wf is not None and not wf.get("params"):

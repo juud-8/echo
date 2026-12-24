@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import logging
 import os
 import re
 import time
@@ -25,6 +26,7 @@ from ..early_start import (
     final_confirms_partial,
 )
 from ..types import Frame, ToolSpec
+from . import winctl
 from .base import LiveEvent
 from .pending import InstantPlan, InstantScroll
 
@@ -48,6 +50,8 @@ _SELF_CTRL_PATTERNS: list[tuple[str, str]] = [
 
 
 # Teaching requests: open the place AND point at the thing, so never an instant open.
+_log = logging.getLogger(__name__)
+_CLOSES = re.compile(r"\b(?:close|quit|exit|shut)\b", re.I)
 _SHOW_ME = re.compile(
     r"\b(?:show\s+me|where\s+(?:is|are|do|can|to)|point\s+(?:at|to)|how\s+(?:do|can|would)\s+i|teach\s+me|"
     r"guide\s+me|walk\s+me|mu[eé]strame|d[oó]nde\s+(?:est[aá]|se)|c[oó]mo\s+(?:se|puedo))\b",
@@ -415,6 +419,8 @@ class LocalLiveBackend:
             self.vad.end_ms = float(
                 adaptive_end_ms(text, voiced_ms=self.vad.voiced_ms, is_instant_or_workflow=is_fast)
             )
+            if _CLOSES.search(text):  # "... on the second screen" may still come, and closed is closed
+                self.vad.end_ms = max(self.vad.end_ms, float(Vad.END_MS))
         if text and self.early_start and gen == self._clauses.generation and gen != self._finalizing_gen:
             await self._on_partial_text(text, paused=paused, gen=gen)
         return text
@@ -440,6 +446,8 @@ class LocalLiveBackend:
         clause = self._clauses.feed(cleaned, paused=paused)
         if not clause or undo_steps(clause):  # an undo waits for the whole sentence
             return
+        if await self._window_plan(clause) is not None:
+            return  # so do window requests: they take no time, and the end may name the screen
         await self._start_speculative(clause, gen)
 
     async def _start_speculative(self, clause: str, gen: int) -> None:
@@ -758,7 +766,31 @@ class LocalLiveBackend:
         if self_action is not None:
             await self._handle_self_control(self_action)
             return
-        from .. import jobs
+        from .. import curator, jobs, memory, modes, team, tidy, typing_intent
+
+        if (new_mode := modes.classify_mode_command(goal)) is not None:
+            spec = modes.ModeStore().set_mode(new_mode)
+            os.environ.update(modes.env_for_mode(spec))
+            await self._say(f"Switched to {spec.label} mode.")
+            return
+        if tidy.classify_tidy_command(goal):
+            await self._handle_self_control("clear_ui")
+            await self._say("Tidied up.")
+            return
+        if (fact := memory.classify_remember_command(goal)) is not None:
+            mstore = modes.ModeStore()
+            mem = memory.MemoryStore(memory.default_folder(mstore.load().get("obsidian_vault", "")))
+            note = mem.remember(fact, source="user")
+            await self._say("Saved to quarantine for review." if note.quarantined else "Remembered.")
+            return
+        if team.classify_role(goal) == "curator":
+            from .. import activity
+
+            act_dir = os.environ.get("ECHO_ACTIVITY_DIR", "").strip()
+            rows = activity.Activity(act_dir).rows(200) if act_dir else []
+            drafts = curator.Curator().run_pass(rows)
+            await self._say(f"Curator found {len(drafts)} draft{'s' if len(drafts) != 1 else ''}.")
+            return
 
         host = getattr(self, "host", None)
         store = getattr(host, "workflows", None)
@@ -774,7 +806,15 @@ class LocalLiveBackend:
         self._goal, self._tries, self._busy = goal, 0, True
         # A task the user showed Echo is done the way they showed it, whatever else its name could mean.
         taught = store is not None and store.taught(goal) is not None
-        lines = None if taught else self._instant_lines(goal) or await self._named_clicks(goal)
+        if not taught and (plan := await self._window_plan(goal)) is not None:
+            if plan.lines:
+                await self._call("act", {"lines": InstantPlan(plan.lines)})
+            else:
+                await self._say(plan.say, ok=False)
+            return
+        if getattr(self, "host", None) is not None:  # what "they aren't closed" is about (agent.py before_this)
+            self.host.previous_request = getattr(self, "_answered", None)
+        lines = None if taught else (self._instant_lines(goal) or self._instant_lines(typing_intent.unwrap_conversational(goal)) or await self._named_box_type(goal) or await self._named_clicks(goal))
         if lines:
             # Echo (BRIEF-13): "scroll down", "press escape", "open Spotify" run
             # at once through act (same gates), without the cloud planner.
@@ -786,6 +826,57 @@ class LocalLiveBackend:
         """Something Echo has to say by itself: not over a request that runs."""
         if not self._busy:
             await self._say(text)
+
+    async def _window_plan(self, goal: str) -> winctl.Plan | None:
+        """ "Close the Notepad windows on the second screen", "switch to Chrome", "open Bambu Studio" while
+        it runs: Windows knows its windows by name, so this takes no look at the screen and no model."""
+        s = getattr(getattr(self, "host", None), "s", None)
+        if s is None or _SHOW_ME.search(goal) or not winctl.available(s):
+            return None
+        try:
+            desk = winctl.desktop()
+            wins, lefts = await asyncio.to_thread(lambda: (desk.windows(), desk.screens()))
+            if (plan := winctl.match(goal, wins, lefts)) is not None:
+                return plan
+            from ..typing_intent import unwrap_conversational
+
+            intent = _instant.match(goal) or _instant.match(unwrap_conversational(goal))
+            if intent is not None and intent.kind == "open" and (app := winctl.opened_app(f'open "{intent.text}"')):
+                if winctl.already_open(app, wins, goal) is not None:
+                    return winctl.Plan((f'window.focus "{app}"',))
+        except Exception:
+            _log.exception("window request not understood")  # the planner takes it
+        return None
+
+    async def _named_box_type(self, goal: str) -> list[str] | None:
+        """Deterministic 'type <X> into <box>' when that input box is visible on screen."""
+        from .. import commands, instant, typing_intent
+
+        intent = typing_intent.parse_box_type(goal)
+        query = getattr(getattr(self.host, "resolver", None), "ax_query", None)
+        if intent is None or query is None or _SHOW_ME.search(goal):
+            return None
+        try:
+            async with asyncio.timeout(0.7):
+                cands = await query() or []
+        except Exception:
+            return None
+        hits = {}
+        for c in cands:
+            role = str(c.get("role") or "").lower()
+            title = str(c.get("title") or c.get("label") or c.get("placeholder") or "")
+            if c.get("enabled") is not False and role in typing_intent.EDITABLE_FOCUS_ROLES and (
+                instant.same_name(title, intent.box) or intent.box.lower() in title.lower()
+            ):
+                hits[(c.get("x"), c.get("y"))] = title
+        if len(hits) != 1:
+            return None
+        box_title = next(iter(hits.values()))
+        target = box_title if '"' not in box_title else intent.box
+        plan = [f'click @"{target}"', "type " + commands.quote(intent.text)]
+        if intent.submit:
+            plan.append("press enter")
+        return InstantPlan(plan)
 
     async def _named_clicks(self, goal: str) -> list[str] | None:
         """ "click Export" with Export in front of the user: Windows lists it by name, so nobody has
@@ -892,6 +983,8 @@ class LocalLiveBackend:
         """Speak; done=False for a remark while the task goes on, ok=False when the request did not work."""
         if done:
             self._busy = False
+            if self._goal:
+                self._answered = (self._goal, text, time.monotonic())
         # The whole text at once: making the voice takes seconds, and the next request must not get this text.
         await self._q.put(LiveEvent("transcript_out", text=text, final=True, ok=ok))
         # A typed request has no listener: no voice is made for it.
@@ -929,6 +1022,9 @@ class LocalLiveBackend:
             return
         if phase == "act":
             error = str(result.get("error") or "")
+            if result.get("say"):  # window lines say what happened, also when an app asks about saving first
+                await self._say(str(result["say"]), ok=not result.get("replan"))
+                return
             if result.get("replan") and self._busy:
                 # Stopped part way (e.g. a popup after an open): the planner looks
                 # at the screen and finishes it. Never "Done." for lines that did not run.

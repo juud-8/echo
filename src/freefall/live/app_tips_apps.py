@@ -203,6 +203,7 @@ APPS: dict[str, list[str]] = {
         "Change mode: alt+1 Standard, alt+2 Scientific. Graphing, Programmer, Date calculation, currency, length, weight...: click @\"Open Navigation\", pick it; then read which mode the title shows.",
     ],
     "mspaint": [
+        "Open Windows Paint with `open \"Paint\"` (never web Paint clones). Draw/paint pictures on the canvas with `paint.draw '{\"ops\":[...]}'` (0-100 coords: color, poly with fill:true, circle, ellipse, arc, line; or `paint.draw \"rocket\"` for a rocket ship).",
         "Resize or canvas size: click @\"Resize and skew\", pick Pixels, untick Maintain aspect ratio when both sizes are given, type Horizontal and Vertical, click @\"OK\".",
         "Open a picture: ctrl+o, alt+n, full path, click @\"Open\". Save: ctrl+s; as a new picture: File > \"Save as\", alt+n, full path, click @\"Save\".",
         "Write text: click @\"Text\", drag a box on the canvas, type, then click outside the box.",

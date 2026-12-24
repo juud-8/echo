@@ -146,7 +146,7 @@ def test_the_bridge_holds_the_session_while_the_user_shows_something(tmp_path, m
     first, held, sent, last = asyncio.run(go())
     assert first["rows"][0]["text"] == "Watching you: make an invoice" and [b["label"] for b in first["rows"][0]["buttons"]] == ["Done", "Cancel"]
     assert held == [] and sent == [{"op": "live", "on": False}] and last["rows"] == []
-    assert [t["label"] for t in last["tabs"]] == ["Activity", "Saved jobs", "Skills", "Tools"]
+    assert [t["label"] for t in last["tabs"]] == ["Activity", "Saved jobs", "Skills", "Tools", "Modes", "Memory", "Agents"]
 
 
 def test_a_job_the_user_showed_uses_the_screen(tmp_path):

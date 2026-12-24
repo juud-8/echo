@@ -402,28 +402,45 @@ fn norm(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-const VENDORS: [&str; 5] = ["google ", "microsoft ", "mozilla ", "adobe ", "apple "];
+const VENDORS: [&str; 6] = ["google ", "microsoft ", "ms ", "mozilla ", "adobe ", "apple "];
+
+fn canonical_app_alias(want: &str) -> &str {
+    match want {
+        "mspaint" | "ms paint" | "microsoft paint" => "paint",
+        "calc" => "calculator",
+        "snipping" | "snip" => "snipping tool",
+        _ => want,
+    }
+}
 
 /// The app among `apps` (display names) that `name` means: an exact name,
 /// then the name without its vendor ("chrome" is "Google Chrome", "edge"
-/// is "Microsoft Edge"), then the shortest app whose words include every
-/// word of `name` ("explorer" is "File Explorer"). None when nothing fits.
+/// is "Microsoft Edge", and "Microsoft Paint" / "MS Paint" is "Paint"), then
+/// the shortest app whose words include every word of `name` ("explorer" is
+/// "File Explorer"). None when nothing fits.
 pub fn match_app(name: &str, apps: &[String]) -> Option<usize> {
-    let want = norm(name);
-    if want.is_empty() {
+    let raw_want = norm(name);
+    if raw_want.is_empty() {
         return None;
     }
-    let names: Vec<String> = apps.iter().map(|a| norm(a)).collect();
-    if let Some(i) = names.iter().position(|n| *n == want) {
-        return Some(i);
-    }
-    if let Some(i) = names
+    let aliased = canonical_app_alias(&raw_want);
+    let stripped_want = VENDORS
         .iter()
-        .position(|n| VENDORS.iter().any(|v| n.strip_prefix(v) == Some(want.as_str())))
-    {
-        return Some(i);
+        .find_map(|v| aliased.strip_prefix(v))
+        .unwrap_or(aliased);
+    let names: Vec<String> = apps.iter().map(|a| norm(a)).collect();
+    for want in [raw_want.as_str(), aliased, stripped_want] {
+        if let Some(i) = names.iter().position(|n| n == want) {
+            return Some(i);
+        }
+        if let Some(i) = names
+            .iter()
+            .position(|n| VENDORS.iter().any(|v| n.strip_prefix(v) == Some(want)))
+        {
+            return Some(i);
+        }
     }
-    let words: Vec<&str> = want.split(' ').collect();
+    let words: Vec<&str> = stripped_want.split(' ').collect();
     names
         .iter()
         .enumerate()
@@ -507,6 +524,11 @@ mod tests {
         assert_eq!(match_app("Adobe Premiere Pro 2026", &names), Some(1));
         let ae = app_path_names(r"C:\Program Files\Adobe\Adobe After Effects 2026\Support Files\AfterFX.exe");
         assert_eq!(match_app("After Effects", &ae), Some(1));
+        let win_apps = ["Paint".to_string(), "Calculator".to_string(), "Notepad".to_string()];
+        assert_eq!(match_app("MS Paint", &win_apps), Some(0));
+        assert_eq!(match_app("Microsoft Paint", &win_apps), Some(0));
+        assert_eq!(match_app("mspaint", &win_apps), Some(0));
+        assert_eq!(match_app("calc", &win_apps), Some(1));
     }
 
     #[test]

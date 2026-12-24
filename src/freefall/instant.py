@@ -420,6 +420,16 @@ def _quoted(s: str) -> str | None:
     return None
 
 
+_MISHEARD = frozenset({"Bambu Studio"})  # speech recognition writes "bamboo studio"
+
+
+def _desktop_app(name: str) -> str:
+    """The program on this PC that these words name, or "" ("start the timer", "run the tests")."""
+    from .live.winctl import known
+
+    return known(name) if not re.search(r"\bfolders?\b", name, re.I) else ""
+
+
 def match(
     text: str,
     *,
@@ -460,8 +470,15 @@ def match(
     if web_search and (search_url := _instant_web_search(request)) is not None:
         return Intent("open", text=search_url)
     # Echo: "launch Spotify" is "open Spotify"; "go to youtube.com" or "go to github" opens the address.
-    if m := re.fullmatch(r"launch\s+(.+)", request, re.I):
+    if m := re.fullmatch(r"(?:launch|(?:open|start|fire|boot)\s+up)\s+(.+)", request, re.I):
         request = "open " + m[1]
+    elif (m := re.fullmatch(r"(?P<verb>start|run|open|go\s+to)\s+(?P<art>an?\s+|the\s+)?(?P<new>(?:new|another)\s+)?(?P<app>.+?)[.!]?", request, re.I)) and (
+            named := _desktop_app(m["app"])) and not (m["verb"].lower().startswith("go") and m["app"].strip().lower() in (*_KNOWN_SITES, "settings")):
+        window = re.search(r"\swindows?$", m["app"], re.I)
+        if m["new"] and is_browser(named):
+            return None  # `open` shows the browser that is there; a new window of it takes a key, so a look
+        if m["new"] or window or m["verb"].lower() != "open" or (m["art"] or "").strip().lower() in ("a", "an") or named in _MISHEARD:
+            request = "open " + named
     elif (m := re.fullmatch(r"(?:go|navigate)\s+to\s+(\S+\.[a-z]{2,}\S*?)[.!]?", request, re.I)) and instant_link(m[1]):
         return Intent("open", text=instant_link(m[1]))
     elif m := re.fullmatch(r"(?:go|navigate)\s+to\s+(?P<art>the\s+)?(?P<site>.+?)[.!]?", request, re.I):
@@ -543,7 +560,7 @@ def match(
 
     if verb == "open" and rest:
         name = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
-        name = re.sub(r"\s(app|application)$", "", name, flags=re.I).strip()
+        name = re.sub(r"\s(app|application|program)$", "", name, flags=re.I).strip()
         name = re.sub(r"\sfolder$", "", name, flags=re.I).strip()
         if (
             not name
@@ -825,6 +842,12 @@ def instant_plan_lines(request: str, *, web_search: bool = True) -> list[str] | 
         s = s[: please.start()].rstrip().removesuffix(",")
     if not s:
         return None
+    # "Open Notepad and Calculator": every one a program known by name, else the planner reads it.
+    if (m := re.fullmatch(r"(?:open|launch|start|run)\s+(?:up\s+)?(.+?)[.!]?", s, re.I)) and len(
+            names := [n for n in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+(?:open\s+|launch\s+|start\s+)?", m[1], flags=re.I) if n]) in (2, 3, 4):
+        apps = [_desktop_app(n) for n in names]
+        if all(apps):
+            return ["open " + quote(a) for a in apps]
     if m := _INSTANT_CALC_PCT.fullmatch(s):
         expr = f"{m['b']}*{m['a']}%"
         return ['open "Calculator"', "type " + quote(expr), "press enter"]

@@ -40,7 +40,7 @@ from ..elements import _clean_text
 from ..providers.base import ModelRefused, ProviderError, blip_delay, plain_failure
 from ..safety.outside import SEARCH_PAGE, Watch, orders
 from ..types import Frame, ToolSpec
-from . import coach, minicpm, omnistream, screen_stream
+from . import coach, minicpm, omnistream, screen_stream, winctl
 from .base import PER_MINUTE, LiveBackend, LiveEvent, Usage
 from .lookahead import PlannerLookahead
 from .offscreen import OffScreen, step_label
@@ -172,7 +172,7 @@ NUDGE_TEXT = (
 # window, and programs Live never types into.
 KEY_VERBS = {"type", "press", "hold", "key", "hotkey"}
 ARMING_VERBS = {"open", "click", "double", "triple"}
-NO_KEYS_PROGRAMS = {"claude", "echo"}
+NO_KEYS_PROGRAMS = {"claude", "echo", "antigravity"}
 _ASKS_CLICK_RE = re.compile(r"\b(?:click|press|tap|hit|push|select|button|clic|cliquea|pulsa|presiona|dale|bot[oó]n)\b")
 
 
@@ -342,6 +342,9 @@ OPEN_NOT_CLEAN = (
 
 
 _FILE_DIALOG_TITLE = re.compile(r"save(?: file)? as|save|open(?: file)?|guardar(?: como)?|abrir")
+# The user wants the dialog itself, so it may stay open at done.
+_WANTS_DIALOG = re.compile(r"\bdialog(?:ue)?s?\b|\b(?:save|save as|open) (?:window|box|screen)\b|\bctrl\b|\bcontrol[ +-]", re.I)
+MAX_DIALOG_HOLDS = 2
 
 
 def _needs_chunk_barrier(prev_line: str, next_line: str = "") -> bool:
@@ -448,6 +451,8 @@ def repair_line(line: str) -> str:
     embedded quotes (e.g. 7-Zip `click @"Add to "Echo Zip Test.zip""`) have
     inner quotes stripped so REF and match_ax resolve them cleanly."""
     text = line.strip()
+    if re.match(r'^open\s+"(?:ms\s*paint|microsoft\s+paint|mspaint(?:\.exe)?)"\s*$', text, re.I):
+        return 'open "Paint"'
     m = _DRAG_TARGETS.match(text)
     if m:
         return f'drag @"{m.group(2).strip()}" @"{m.group(4).strip()}"'
@@ -1107,7 +1112,16 @@ def act_denied(status: str) -> bool:
     return (_trailing_group(text) or "").startswith("denied")
 
 
-_NOTED = re.compile(r"(?:file\.\w+|tool\.run|premiere\.timeline|(?:blender|photoshop|aftereffects)\.run|remember|plan:|ticked|check \d+:|read ->)", re.I)
+_NOTED = re.compile(r"(?:file\.\w+|tool\.run|premiere\.timeline|(?:blender|photoshop|aftereffects)\.run|remember|plan:|ticked|check \d+:|read ->|window\.\w+)", re.I)
+
+
+def before_this(previous: tuple[str, str, float] | None, now: float) -> str:
+    """The request before this one, for the planner: "The windows aren't closed." means nothing alone."""
+    if not previous or now - previous[2] > 180:
+        return ""
+    asked, answer = (" ".join(t.split()).replace('"', "'")[:200] for t in previous[:2])
+    return (f'Just before this the user asked: "{asked}" and was told: "{answer}". That one is over: use it only to understand '
+            "what this request refers to.")
 
 
 def line_ran(status: str) -> bool:
@@ -1526,6 +1540,7 @@ class LiveAgent(OffScreen):
     async def _typed_request(self, text: str) -> None:
         self.user_text = text
         self.user_t = time.monotonic()  # a new request may mean a new app (key_guard)
+        self._box_targeted_in_task = False  # a click of the request before does not count for this one
         self.open_job(new_request=True)
         await self.s.emit("live.activity", who="agent", active=True)
         self.trace.append({"t": round(self.s.clock.now(), 3), "user": text, "typed": True})
@@ -1898,6 +1913,7 @@ class LiveAgent(OffScreen):
             if first and ev.text.strip():
                 if not self._spec_managed and (self.speculative is None or self.speculative.is_final):
                     self.cancel_tools(steering=True)
+                    self._box_targeted_in_task = False
                 self.user_text = ""
                 self.new_speech = False
             self.user_text = (self.user_text + ev.text) if not ev.final else ev.text
@@ -2319,6 +2335,18 @@ class LiveAgent(OffScreen):
     def _front_title(self) -> str:
         return str((getattr(self.s, "state", None) or {}).get("front_title") or "")
 
+    async def _file_dialog_left(self, goal: str) -> str:
+        """The title of a Save or Open dialog still in front at done, or "": while it is
+        there nothing was saved or opened (2026-12-23: "Done." over a Save as dialog)."""
+        if _WANTS_DIALOG.search(goal or ""):
+            return ""
+        for _ in range(6):  # a dialog that was just answered needs a moment to go
+            title = self._front_title().strip()
+            if not _FILE_DIALOG_TITLE.fullmatch(title.lower()):
+                return ""
+            await asyncio.sleep(0.1)
+        return title
+
     def _planner_tips(self, goal: str) -> list[str]:
         """What the planner should know for this request: the user's own habit, the Windows
         Settings page it is about, and the know-how of the app (or web app) in front."""
@@ -2589,6 +2617,9 @@ class LiveAgent(OffScreen):
             if shown is None and coach.wants(goal) and coach.can(self):
                 return await coach.run(self, goal, trace, result)  # it points, the user does it
             planner = owl_plan.Planner(goal, self._planner_tips(goal))
+            planner.before = before_this(getattr(self, "previous_request", None), time.monotonic())
+            self._windows_before = None  # the windows that were open when this task began (winctl.py)
+            await self._see_windows(planner)
             typed_before = None  # (lines, the frame they were planned on): did the typing land?
             # The plan and notes belong to the user's request, not this try: a retry
             # (or a resumed task) keeps what was already found and ticked off.
@@ -2618,6 +2649,8 @@ class LiveAgent(OffScreen):
             self._done_evidence_frame = None
             failures = 0
             refusals = 0
+            dialog_holds = 0  # times "done" came with a Save or Open dialog still in front
+            typing_owed = False  # text was refused and nothing was typed since
             lost: list[str] = []  # targets no lookup found since something last worked
             # Default "always": Claude plans every look, the local model only
             # finds click targets (user's choice, 2026-12-17).
@@ -2830,6 +2863,7 @@ class LiveAgent(OffScreen):
                           self.trace.append(pre_entry)
               async with owl_agent.client(self.operator) as client:
                 for step in self._plan_steps():
+                    await self._see_windows(planner)
                     frame = ring.newest()
                     if frame is None or getattr(self.s, "frames_held", None) is not None:
                         return result("No screen available")
@@ -3321,6 +3355,10 @@ class LiveAgent(OffScreen):
                                 out = await self._run_plan_lines(lines, prepare_next=prepare)
                                 after = last_dispatched_seq[0]
                             entry["result"] = {k: out[k] for k in ("done", "error", "feedback") if k in out}
+                            if "type refused" in str(out.get("error", "")):
+                                typing_owed = True
+                            elif any(line_verb(s) in ("type", "file.write") and line_ran(s) for s in out.get("done") or []):
+                                typing_owed = False
                             if out.get("abandoned"):
                                 entry["abandoned"] = True
                                 return result("Speculative plan abandoned", False)
@@ -3553,6 +3591,25 @@ class LiveAgent(OffScreen):
                             return result(f"Impossible: {said or 'the model gave up'}")
                         if end == "ask":
                             return result(f"Needs you: {said or 'How should I go on?'}")
+                        if end == "done" and (left := await self._file_dialog_left(planner.goal)):
+                            entry["held_done"] = left
+                            if dialog_holds >= MAX_DIALOG_HOLDS:
+                                return result(f'I could not finish that: the "{left}" window is still open')
+                            dialog_holds += 1
+                            planner.history.append(
+                                f'held done: the "{left}" window is still open, so nothing was saved or opened yet. '
+                                "Finish it (press alt+n, type the full path, press enter) or press escape and do it another way, "
+                                "then look at the result. If it cannot be done, end with fail and say why."
+                            )
+                            continue
+                        if end == "done" and typing_owed:
+                            typing_owed = False  # held once: after that the look at the screen decides
+                            entry["held_done"] = "typing"
+                            planner.history.append(
+                                "held done: your text was refused and nothing was typed since. If it is not on the screen, "
+                                "click the text box and type it. If it cannot be done, end with fail and say why."
+                            )
+                            continue
                         if end == "done":
                             if self._goal_extensions:
                                 planner.goal = self._goal_extensions[-1]
@@ -3995,6 +4052,8 @@ class LiveAgent(OffScreen):
                 # The names of what is on the screen are looked up in a picture of the new window.
                 await self.s.ring.wait_for(lambda f, seq=seq: f.seq > seq and f.meta.get("settled") is True, timeout=1.5)
             done.append(opens)
+            # As after an `open`, for key_guard: this app is in front, and already reported.
+            self.armed_t, self._box_targeted_in_task = getattr(self.s, "state_t", 0.0) - 1.0, True
             if place.get("in") and learned.place(self._front_title()) != place["in"]:
                 return {"ok": False, "done": done, "elsewhere": True,
                         "error": f"You showed me this in another document or window of {name}. Bring that one to the front and ask me again."}
@@ -4005,16 +4064,140 @@ class LiveAgent(OffScreen):
                     return {**out, "done": done}
         return {"ok": True, "done": done}
 
+    async def _exec_paint_line(self, line: str) -> tuple[bool, str]:
+        """Paint vector ops onto the live Windows 11 Paint canvas with real mouse strokes."""
+        from . import paint_canvas
+
+        try:
+            ops = paint_canvas.parse_draw_line(line)
+        except ValueError as exc:
+            return False, str(exc)
+
+        st = getattr(self.s, "state", None) or {}
+        front = str(st.get("front_program") or "").lower()
+        seq_before = getattr(self.s.ring, "seq", 0)
+        if "paint" not in front:
+            res = await self._run_plan_lines(['open "Paint"'])
+            if not res.get("ok"):
+                return False, f"could not open Paint: {res.get('error') or 'not found'}"
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                cur_st = getattr(self.s, "state", None) or {}
+                cur_prog = str(cur_st.get("front_program") or "").lower()
+                cur_title = str(cur_st.get("front_title") or "").lower()
+                if "paint" in cur_prog or "paint" in cur_title:
+                    break
+                await asyncio.sleep(0.1)
+            wait_for = getattr(self.s.ring, "wait_for", None)
+            if callable(wait_for):
+                await wait_for(lambda f, s=seq_before: f.seq > s, timeout=2.0)
+                await wait_still(self.s.ring, timeout=1.0)
+            else:
+                await asyncio.sleep(0.7)
+
+        if hasattr(self.s, "label"):
+            await self.s.label("Working", "Painting on canvas…")
+
+        frame = self.s.ring.newest()
+        cands: list[dict] = []
+        ax_query = getattr(getattr(self, "resolver", None), "ax_query", None)
+        if ax_query is not None:
+            try:
+                async with asyncio.timeout(1.2):
+                    cands = await ax_query() or []
+            except Exception:
+                cands = []
+
+        box = paint_canvas.find_canvas_box(frame, cands)
+        if box is None:
+            return False, "could not locate the Paint drawing canvas on screen"
+
+        cmds, notes = paint_canvas.compile_ops(ops, box, frame=frame, elements=cands)
+        batches = paint_canvas.chunk_batches(cmds)
+        if not batches:
+            return False, "paint.draw produced no strokes"
+
+        ran_batches = 0
+        for batch in batches:
+            denials = self.denials
+            async with self.act_lock:
+                if self.denials != denials:
+                    return False, QUEUED_AFTER_DENY
+                out = await self.s.live_act(batch)
+                if any(act_denied(o) for o in out):
+                    self.denials += 1
+                    return False, "painting cancelled or denied"
+            if any(o.startswith("busy") or "error" in o for o in out):
+                return False, f"stroke batch interrupted: {out[0][:120]}"
+            ran_batches += 1
+            self._box_targeted_in_task = True
+        await asyncio.sleep(0.25)
+        note_sfx = f" ({'; '.join(notes[:2])})" if notes else ""
+        return True, f"painted {len(ops)} steps ({ran_batches} stroke batches) inside canvas {box.width}x{box.height}{note_sfx}"
+
+    async def _see_windows(self, planner) -> None:
+        """Before a look: tell the planner what is open on every screen, and bring a window this task
+        just opened on another screen to the one Echo sees. The user's own windows stay where they are."""
+        if not winctl.available(self.s):
+            return
+        desk = winctl.desktop()
+        wins = await asyncio.to_thread(desk.windows)
+        if self._windows_before is None:
+            self._windows_before = frozenset(w.hwnd for w in wins)
+        top = winctl.front_of(wins)
+        if top is not None and top.screen != 1 and top.hwnd not in self._windows_before:
+            seq = self.s.ring.seq
+            if await asyncio.to_thread(desk.move, top.hwnd, 1):
+                planner.history.append(f"{top.app} had opened on screen {top.screen}; Echo moved it to screen 1")
+                await self.s.ring.wait_for(lambda f: f.seq > seq, timeout=1.0)
+                await wait_still(self.s.ring, timeout=1.0)
+            wins = await asyncio.to_thread(desk.windows)
+        planner.windows_context = winctl.brief(wins, planner.goal)
+
+    async def _window_settled(self, cmd, seq: int) -> None:
+        """After a window line: the next line needs the new front window reported and on the picture."""
+        if cmd is not None and cmd.op in ("focus", "maximize", "restore", "move"):
+            top = winctl.front_of(await asyncio.to_thread(winctl.desktop().windows))
+            end = time.monotonic() + 1.0
+            while top is not None and time.monotonic() < end:
+                front = str((getattr(self.s, "state", None) or {}).get("front_program") or "").lower().removesuffix(".exe")
+                if not front or front in (top.exe, "applicationframehost"):
+                    break
+                await asyncio.sleep(0.05)
+        await self.s.ring.wait_for(lambda f: f.seq > seq, timeout=0.6)
+
+    async def _reuse_open(self, lines: list[str]) -> list[str]:
+        """`open "Bambu Studio"` while it runs shows the window that is there: starting it again gave the
+        user a second one each time Echo did not see the first (2026-12-23)."""
+        if not any(winctl.opened_app(ln) for ln in lines) or not winctl.available(self.s):
+            return lines
+        wins = await asyncio.to_thread(winctl.desktop().windows)
+        said = getattr(self, "request_text", "") or ""
+        mine = getattr(self, "_windows_before", None)
+        return [f'window.focus "{app}"' if (app := winctl.opened_app(ln)) and winctl.already_open(app, wins, said, mine) else ln
+                for ln in lines]
+
     async def _run_plan_lines(self, lines: list[str], *, prepare_next=None, local=None, source=None) -> dict:
         """Run a planner batch; after an open line, wait for the new window's
         frame before the rest, so @targets are looked up in it, not in the
         window that was in front before."""
+        from .. import typing_intent
+
+        expanded: list[str] = []
+        for raw_ln in lines:
+            pair = typing_intent.expand_type_at_line(raw_ln)
+            if pair is not None:
+                expanded.extend(pair)
+            else:
+                expanded.append(repair_line(raw_ln) if raw_ln.strip().lower().startswith("open ") else raw_ln)
+        lines = await self._reuse_open(expanded)
         # Execute any agent-controlled on-screen note lines and file.* lines (Echo's
         # safe file tool, live/files.py) directly, without OS input.
-        _direct = re.compile(r"^\s*(?:note\.(?:show|update|hide)|premiere\.timeline|file\.(?:mkdir|write|copy|move|rename|list)|(?:blender|photoshop|aftereffects|tool)\.run|remember|read|plan|check)\b", re.I)
+        _direct = re.compile(r"^\s*(?:window\.\w+|note\.(?:show|update|hide)|paint\.draw|premiere\.timeline|file\.(?:mkdir|write|copy|move|rename|list)|(?:blender|photoshop|aftereffects|tool)\.run|remember|read|plan|check)\b", re.I)
         if any(_direct.match(ln) for ln in lines):
             done_all: list[str] = []
             pending: list[str] = []
+            told: list[str] = []  # what window lines did, in words for the user
             opener, opened_seq = "", 0  # the keys just before the file/note lines: they may open a dialog
 
             async def _settled() -> str | None:
@@ -4066,6 +4249,41 @@ class LiveAgent(OffScreen):
                     if (noted := self._exec_memory_line(ln)) is not None:
                         done_all.append(noted)
                         continue
+                    if re.match(r"^\s*window\.", ln, re.I):
+                        spec = getattr(self, "speculative", None)
+                        if spec is not None and not spec.is_final:
+                            # Still speaking: "close Notepad" may go on "... on the second screen".
+                            if not await spec.wait_final():
+                                return {"ok": False, "done": done_all, "abandoned": True, "replan": True,
+                                        "error": "Speculative action cancelled: final transcript differed"}
+                            if spec.outcome == "extends":
+                                return {"ok": False, "done": done_all, "replan": True, "error": "Request extended"}
+                        seq, reported = self.s.ring.seq, getattr(self.s, "state_t", 0.0)
+                        ok, msg = await self._exec_window_line(ln)
+                        told.append(msg)
+                        if ok and re.match(r"^\s*window\.(?:focus|maximize|restore)\b", ln, re.I):
+                            # As after an `open`: key_guard takes the program in front in the next report,
+                            # and typing there is not "nobody asked for it".
+                            self.armed_t, self._box_targeted_in_task = reported, True
+                        if not ok:
+                            return {"ok": True, "done": done_all, "replan": True, "say": " ".join(told),
+                                    "replan_note": f"{ln.strip()[:120]}: {msg}"}
+                        done_all.append(f"{ln.strip()} -> {msg}")
+                        if ln is not lines[-1] or prepare_next is not None:
+                            await self._window_settled(winctl.parse_line(ln), seq)
+                        continue
+                    if re.match(r"^\s*paint\.draw\b", ln, re.I):
+                        spec = getattr(self, "speculative", None)
+                        if spec is not None and not spec.is_final:
+                            if not await spec.wait_final() or spec.outcome == "extends":
+                                return {"ok": False, "done": done_all, "replan": True, "error": "Speculative paint cancelled"}
+                        ok, msg = await self._exec_paint_line(ln)
+                        if not ok:
+                            return {"ok": True, "done": done_all, "replan": True,
+                                    "replan_note": f"paint.draw failed: {msg[:240]}. Fix it and try again"}
+                        done_all.append(f"paint.draw -> {msg}")
+                        return {"ok": True, "done": done_all, "replan": True,
+                                "replan_note": f"{msg}; inspect the Paint canvas on screen and write done if the drawing looks complete"}
                     if re.match(r"^\s*(?:file|premiere|blender|photoshop|aftereffects|tool)\.", ln, re.I):
                         listing = re.match(r"^\s*file\.list\b", ln, re.I)
                         script = re.match(r"^\s*(?:blender|photoshop|aftereffects)\.run\b", ln, re.I)
@@ -4108,7 +4326,7 @@ class LiveAgent(OffScreen):
                 res = await self._run_plan_lines(pending, prepare_next=prepare_next, local=local, source=source)
                 done_all += res.get("done") or []
                 return {**res, "done": done_all}
-            return {"ok": True, "done": done_all}
+            return {"ok": True, "done": done_all, **({"say": " ".join(told)} if told else {})}
         chunks, cur = [], []
         for i, line in enumerate(lines):
             cur.append(line)
@@ -4169,7 +4387,8 @@ class LiveAgent(OffScreen):
                             f"changed nothing and {why}. Click the field itself, or go another way."}
                 if why := await self._settle_between_chunks(chunk[-1].lower(), chunks[i + 1], last_seq[0]):
                     return {"ok": True, "done": list(done), "replan": True, "replan_note": why}
-                if line_verb(chunk[-1]) == "open" and not await self._opened_cleanly(before_chunk, [chunk[-1]]):
+                if (line_verb(chunk[-1]) == "open" and line_verb(chunks[i + 1][0]) != "open"
+                        and not await self._opened_cleanly(before_chunk, [chunk[-1]])):
                     # 2026-12-21: Notepad reopened a deleted file and showed an error; the
                     # planned type/enter lines went into the error box. Never type blind
                     # after an open: look again first.
@@ -4316,8 +4535,28 @@ class LiveAgent(OffScreen):
                 else:
                     resolved, err = await self._resolve_line(line.strip())
                 t_resolved = time.monotonic()
+            if not err and verb in ARMING_VERBS:
+                self._box_targeted_in_task = True
+            elif not err and verb == "press" and re.search(r"\b(?:f2|ctrl\+[lnf]|alt\+[dn]|tab)\b", resolved, re.I):
+                self._box_targeted_in_task = True
             if not err and verb in KEY_VERBS:
                 err = await self.key_guard(wait=False)
+                if not err and verb == "type" and undo_app is None:
+                    from .. import typing_intent
+
+                    parsed_cmd = parse_line(resolved)
+                    typed_str = parsed_cmd.args.get("text", "") if isinstance(parsed_cmd, Command) else ""
+                    st = getattr(self.s, "state", None) or {}
+                    goal_str = f"{getattr(self, '_goal_text', '') or ''} {getattr(self, 'request_text', '') or ''}".strip()
+                    why_refused = typing_intent.check_type_allowed(
+                        typed_str,
+                        goal_str,
+                        box_targeted_in_task=bool(getattr(self, "_box_targeted_in_task", False)),
+                        ax_focus=st.get("ax_focus") if isinstance(st.get("ax_focus"), dict) else None,
+                        front_program=str(st.get("front_program") or ""),
+                    )
+                    if why_refused:
+                        return result(False, error=why_refused, replan=True)
             if not err and verb in {"click", "double", "drag"}:
                 err = self.click_guard(line)
             if err:
@@ -4796,7 +5035,8 @@ class LiveAgent(OffScreen):
         state = getattr(s, "state", None)
         if not isinstance(state, dict):
             return None
-        if self.armed_t is not None:
+        armed = self.armed_t is not None
+        if armed:
             # An open or click just ran: wait for the client's next report,
             # then the program in front is the one Live works in.
             if wait:
@@ -4807,6 +5047,8 @@ class LiveAgent(OffScreen):
         if not front:
             return None
         new_request = self.user_t is not None and (self.keys_t is None or self.user_t > self.keys_t)
+        if new_request and not armed:  # not after `open "Calculator"` or a click on the box: those are what allows typing
+            self._box_targeted_in_task = False
         if (self.work_program is None or new_request) and front not in NO_KEYS_PROGRAMS:
             # The user's own request about the app in front ("up", "type
             # hello here"): that app. Within one request it cannot change
@@ -4932,6 +5174,12 @@ class LiveAgent(OffScreen):
             admin_note += (
                 f" Note: the assistant did part of this without the screen: the tool {', '.join(dict.fromkeys(used))} reported "
                 "success. What that did is not visible here; count it as completed and judge the rest."
+            )
+        if winctl.available(self.s):
+            wins = await asyncio.to_thread(winctl.desktop().windows)
+            admin_note += (
+                " Note: the screenshot shows screen 1 only. A request to open, close, show or move a window is completed when "
+                f"this list agrees, even if the screenshot does not show it. {winctl.brief(wins, getattr(self, 'request_text', ''))}"
             )
         # A bare "Done." made the check refuse finished work: 125 x 8 = 1,000 on screen scored 0.01, and 0.8
         # without it (2026-12-21).

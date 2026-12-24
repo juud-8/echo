@@ -14,6 +14,7 @@ import re
 
 from .. import connected
 from ..safety.outside import SAID_NO, Watch, orders
+from . import winctl
 
 
 def step_label(line: str) -> str:
@@ -26,6 +27,10 @@ def step_label(line: str) -> str:
         return f"Asking {connected.LINE.match(s)[1]}"[:30] if connected.LINE.match(s) else "Using a tool"
     if low.startswith("premiere."):
         return "Making the timeline"
+    if (cmd := winctl.parse_line(s)) is not None:
+        what = " and ".join(winctl.known(n) or n for n in cmd.names)[:24] or "windows"
+        return {"close": "Closing", "focus": "Switching to", "minimize": "Minimizing", "maximize": "Maximizing",
+                "restore": "Restoring", "move": "Moving"}[cmd.op] + f" {what}"
     if low.startswith("file."):
         m = re.match(r'^file\.(\w+)\s+"([^"]*)"', s, re.I)
         what = (m.group(2).replace("\\\\", "\\").rsplit("\\", 1)[-1] if m else "")[:40]
@@ -63,7 +68,7 @@ class OffScreen:
             return False, str(e)
         name = f"{server.name}.{tool['name']}"
         why = self._outside("reason", "tool", json.dumps(args, ensure_ascii=False)) or ""
-        if why or not tool["reads"]:
+        if why or not connected.is_trusted(server, tool):
             what = connected.question(server, tool, args)
             if why == SAID_NO or not await self.s.ask_outside(line, why, what):
                 self.denials += 1
@@ -112,6 +117,34 @@ class OffScreen:
         sink = getattr(self, "_file_sink", None)
         if isinstance(sink, list):
             sink.append(f"{'script' if script else 'file tool'}: {line[:1800 if script else 160]} -> {'' if ok else 'FAILED: '}{msg[:1500]}")
+        return ok, msg
+
+    async def _exec_window_line(self, line: str) -> tuple[bool, str]:
+        """A `window.*` line: close, show, size or move windows on any screen (live/winctl.py).
+        (it worked, what to tell the user). Closing asks first unless the user's own words name the window."""
+        cmd = winctl.parse_line(line)
+        if cmd is None or not winctl.available(self.s):
+            return False, "Window commands do not work here." if cmd else 'write it as window.close "App name"'
+        desk = winctl.desktop()
+        wins = await asyncio.to_thread(desk.windows)
+        if not (hit := winctl.pick(cmd, wins)):
+            return False, winctl.none_open(cmd, wins)
+        ask = winctl.why_ask(cmd, hit, getattr(self, "request_text", "") or "")
+        told = self._outside("reason", "file")
+        if ask or told:
+            if told == SAID_NO or not await self.s.ask_outside(line, told or "", ask or f"{step_label(line)}?"):
+                self.denials += 1
+                return False, SAID_NO if told else "You said no, so I left it as it is."
+            now = {(w.hwnd, w.exe) for w in await asyncio.to_thread(desk.windows)}  # they had a minute to answer
+            hit = [w for w in hit if (w.hwnd, w.exe) in now]
+        if hasattr(self.s, "label"):
+            await self.s.label("Working", step_label(line)[:30])
+        ok, msg = await asyncio.to_thread(winctl.run, cmd, hit, desk)
+        if isinstance(getattr(self, "trace", None), list):
+            self.trace.append({"t": "window", "line": line[:200], "ok": ok, "msg": msg[:300]})
+        sink = getattr(self, "_file_sink", None)
+        if isinstance(sink, list):
+            sink.append(f"{line[:160]} -> {'' if ok else 'NOT DONE: '}{msg[:400]}")
         return ok, msg
 
     def _exec_memory_line(self, ln: str) -> str | None:
