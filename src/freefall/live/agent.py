@@ -28,7 +28,7 @@ from typing import Any
 import httpx
 from PIL import Image, ImageChops
 
-from .. import draw, learned, spending
+from .. import draw, learned, modes, router, spending
 from ..audio.utterance import is_stop
 from ..capture.ring import shows_after
 from ..commands import (POINTER, VERB_ALIASES, Command, Rejected, _unquote, element_dialog, element_name, element_names,
@@ -2552,9 +2552,10 @@ class LiveAgent(OffScreen):
 
         if hasattr(self.s, "label"):
             await self.s.label("Thinking", "Thinking…")
+        self._goal_text, self._plan_raised, self._plan_no_raise = goal, False, False
         cloud = self._plan_cloud_provider()
         if cloud is None:
-            return {"ok": False, "error": "Cloud model unavailable"}
+            return result(why, final=True) if (why := self._cloud_blocked()) else {"ok": False, "error": "Cloud model unavailable"}
         t0 = time.monotonic()
         images = []
         front_title = ((getattr(self.s, "state", None) or {}).get("front_title") or "").strip()
@@ -2646,6 +2647,7 @@ class LiveAgent(OffScreen):
                     f"Look closely at the CURRENT screen — the user may have changed it — and finish the goal.]"
                 )
             self._goal_text = planner.goal  # Echo: for checks like the F2 target
+            self._plan_raised = self._plan_no_raise = False
             self._done_evidence_frame = None
             failures = 0
             refusals = 0
@@ -2954,10 +2956,13 @@ class LiveAgent(OffScreen):
                             planner.goal += "".join(f"\n(The user added: {n})" for n in self.steer_notes)
                             self.steer_notes.clear()
                         entry["names"] = len(names)
+                        if use_cloud and cloud is not None and stream is None and self._plan_raise(
+                                max(failures, refusals, repeats, getattr(self, "done_refusals", 0))):
+                            cloud = None  # stuck: a stronger model of the same company takes over for the rest of this request
                         if use_cloud and cloud is None and cloud_mode != "never":
                             cloud = self._plan_cloud_provider()
-                            if auto and cloud is None:
-                                return result("Cloud planning needed but unavailable")
+                            if cloud is None and (auto or self._cloud_blocked()):
+                                return result(self._cloud_blocked() or "Cloud planning needed but unavailable", final=True)
                             use_cloud = cloud is not None
                             if use_cloud and self._planner_key_missing(cloud):
                                 return result(owl_plan.NEEDS_KEY)
@@ -3653,6 +3658,9 @@ class LiveAgent(OffScreen):
                         entry["error"] = f"{type(exc).__name__}: {exc}"[:160]
                         if isinstance(exc, (ProviderError, httpx.HTTPError)):
                             why, again = plain_failure(exc, getattr(cloud, "name", ""))
+                            if not again and self._plan_step_down(exc):
+                                cloud = None  # the stronger model won't answer: back to the usual one
+                                continue
                             if not again or failures >= 4:
                                 if stream_ran_lines or step > 1:
                                     why = why.replace(", so I stopped.", " part way, so I stopped.")
@@ -3699,22 +3707,44 @@ class LiveAgent(OffScreen):
         step = getattr(self, "_plan_step", 0)
         self._plan_budget = min(PLAN_HARD_MAX, max(getattr(self, "_plan_budget", PLAN_MAX_STEPS), step + 20))
 
-    def _plan_spec(self) -> str:
-        """The planner's model. ECHO_PLAN_MODEL / cfg.plan_model override the session's."""
+    def _plan_choice(self, stuck: int = 0) -> router.RouteChoice:
         cfg = getattr(self.s, "cfg", None)
-        return (
-            os.environ.get("ECHO_PLAN_MODEL")
-            or getattr(cfg, "plan_model", "")
-            or getattr(cfg, "provider", "")
-            or "anthropic:claude-haiku-5-5"
-        )
+        if getattr(self, "_plan_no_raise", False) and not modes.private():
+            return router.RouteChoice(router.own(cfg)[0], "fast", "The stronger model did not answer.")
+        return router.choose(getattr(self, "_goal_text", "") or "", cfg, stuck=stuck, strong=getattr(self, "_plan_raised", False))
+
+    def _plan_raise(self, stuck: int) -> bool:
+        """True once per request, when being stuck now calls for a stronger model than the one that plans."""
+        if self._plan_raised or self._plan_no_raise or self._plan_choice(stuck).spec == self._plan_choice().spec:
+            return False
+        self._plan_raised = True
+        return True
+
+    def _plan_step_down(self, exc: Exception) -> bool:
+        """A stronger model than the user's own could not be asked (no access to it, say): plan with theirs from here on."""
+        if isinstance(exc, (ModelRefused, spending.LimitReached, spending.PrivateMode)) or \
+                getattr(self, "_plan_no_raise", False) or self._plan_spec() == router.own(getattr(self.s, "cfg", None))[0]:
+            return False
+        self._plan_raised, self._plan_no_raise = False, True
+        return True
+
+    def _plan_spec(self) -> str:
+        """The planner's model: the user's (ECHO_PLAN_MODEL / cfg.plan_model override the session's),
+        or a stronger one when the mode or the request calls for it (router.py)."""
+        return self._plan_choice().spec
+
+    def _cloud_blocked(self) -> str:
+        """Why no cloud model may be asked now (Private mode), or ""."""
+        choice = self._plan_choice()
+        return choice.reason if choice.tier == "blocked" else ""
 
     def _plan_cloud_provider(self):
-        """Echo: the session's main model (config `provider`) for planning."""
+        """Echo: the model for planning; None when there is none, or none may be asked (_cloud_blocked)."""
         try:
             from ..providers import get_provider
 
-            return get_provider(self._plan_spec(), getattr(self.s, "cfg", None))
+            choice = self._plan_choice()
+            return None if choice.tier == "blocked" else get_provider(choice.spec, getattr(self.s, "cfg", None))
         except Exception:
             return None
 

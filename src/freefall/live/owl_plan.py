@@ -111,7 +111,7 @@ def _menu(line: str) -> list[str]:
     return [f'click @"{p.strip()}"' for p in re.split(r"\s*(?:>|→|»)\s*", m[1]) if p.strip()] if m else [line]
 
 
-LINE = re.compile(r'^\s*(open|window\.(?:close|focus|minimize|maximize|restore|move)|type|press|click|double|drag|scroll|move|note\.show|note\.update|note\.hide|file\.mkdir|file\.write|file\.copy|file\.move|file\.rename|file\.list|premiere\.timeline|(?:blender|photoshop|aftereffects|tool)\.run|echo\.update|remember|read|plan|check|done|fail|ask|wait)\b.*$', re.I)
+LINE = re.compile(r'^\s*(open|window\.(?:close|focus|minimize|maximize|restore|move)|type|press|click|double|drag|scroll|move|note\.show|note\.update|note\.hide|file\.mkdir|file\.write|file\.copy|file\.move|file\.rename|file\.list|paint\.draw|premiere\.timeline|(?:blender|photoshop|aftereffects|tool)\.run|echo\.update|remember|read|plan|check|done|fail|ask|wait)\b.*$', re.I)
 
 
 def shrink_cloud_frame(frame: Frame, max_width: int = CLOUD_WIDTH, quality: int = CLOUD_JPEG_QUALITY) -> Frame:
@@ -210,7 +210,7 @@ def _split(raw: str) -> list[str]:
     return [c.strip() for c in out if c.strip()]
 
 
-_RUN_TOGETHER = re.compile(r"\s{2,}(?=(?:open|window\.[a-z]+|type|press|click|double|drag|scroll|move|note\.show|note\.update|note\.hide|file\.[a-z]+|premiere\.timeline|(?:blender|photoshop|aftereffects|tool)\.run|remember|read|plan|check|done|fail|ask)\b)", re.I)
+_RUN_TOGETHER = re.compile(r"\s{2,}(?=(?:open|window\.[a-z]+|type|press|click|double|drag|scroll|move|note\.show|note\.update|note\.hide|file\.[a-z]+|paint\.draw|premiere\.timeline|(?:blender|photoshop|aftereffects|tool)\.run|remember|read|plan|check|done|fail|ask)\b)", re.I)
 
 
 def parse(text: str) -> tuple[list[str], str | None, str]:
@@ -268,6 +268,7 @@ def parse(text: str) -> tuple[list[str], str | None, str]:
     return lines, end, said
 
 
+_THINKS_LONGER = re.compile(r"sonnet|opus|fable", re.I)  # and nothing of it is a word we get
 _BY_SCRIPT = re.compile(r"blender|\b3d\b|photoshop|after ?effects|paint|draw|sketch|dibuja|pinta", re.I)  # a script needs room to be written
 
 # Echo: parts of SYSTEM that only some requests need. A request gets them only
@@ -500,6 +501,8 @@ async def next_cloud(
         if first_token_timeout_s is not None
         else float(os.environ.get("ECHO_PLAN_TIMEOUT_S", "8.0"))
     )
+    if _THINKS_LONGER.search(getattr(provider, "name", "") or ""):
+        ttft_limit = max(ttft_limit, 30.0)
     chunk_limit = max(ttft_limit * 2.5, 20.0)
     t_req = time.monotonic()
     first_chunk_t: float | None = None

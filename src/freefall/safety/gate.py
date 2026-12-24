@@ -1661,6 +1661,10 @@ ONE_LINE_SENDS = re.compile(
 )
 
 
+PRESSES = {"click", "double", "drag"}
+UNSEEN = "nothing on this PC can say what is there (Private mode)"
+
+
 def is_focus_key(cmd: Command) -> bool:
     """`press` or `hold` of Space or Return: it presses whatever has focus."""
     if cmd.verb == "press":
@@ -2325,6 +2329,10 @@ class SafetyGate:
                 # Tab moves focus mid-text; the space or line break after it
                 # presses whatever took focus.
                 floor = "the focused element is unknown"
+            if not floor and backend.endswith("PrivateMode)") and cmd.verb in PRESSES and not under and not self._elements(cmd, targets):
+                # Echo: in Private mode no model looks at the screen for the gate, and the
+                # words of the action say nothing about a spot that has no name.
+                floor = UNSEEN
             if score is None:
                 # No usable score (a broken decider, see risk()): ask rather
                 # than read nothing as "no risk".

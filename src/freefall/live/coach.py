@@ -147,7 +147,7 @@ class Coach:
 
         cloud = self.agent._plan_cloud_provider()
         if cloud is None:
-            return result("Cloud model unavailable", False, True)
+            return result(self.agent._cloud_blocked() or "Cloud model unavailable", False, True)
         if self.agent._planner_key_missing(cloud):
             return result(owl_plan.NEEDS_KEY)
         await self.s.watch_user(self.did.put_nowait)

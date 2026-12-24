@@ -19,7 +19,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from .. import draw, instant, learned
+from .. import draw, instant, learned, modes
 from ..app_notes import AppNotes
 from ..audio import local_speech
 from ..audio.local_speech import LocalSpeechError, is_local
@@ -569,6 +569,8 @@ class Session:
         first waits for this start instead of a second one). Only that local
         process starts; nothing about the screen is sent. Any failure is left
         for the first request to report, as before."""
+        if modes.private():
+            return
         try:
             await get_provider(self.cfg.provider, self.cfg).warm()
         except asyncio.CancelledError:

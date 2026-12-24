@@ -10,13 +10,16 @@ from the providers' list prices (checked 2026-12-22), not their bill.
 from __future__ import annotations
 
 import functools
+import inspect
 import json
 import os
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import modes
 from .providers.base import ProviderError
 
 
@@ -49,11 +52,16 @@ LONG_PROMPT = 100_000  # Haiku 5.5: five times the price for a longer prompt
 DECISION = 0.10  # Decisions APIs, per 1M input tokens
 # These run on this PC, or belong to a subscription.
 FREE = {"ollama", "lmstudio", "vllm", "llamacpp", "fake", "chatgpt", "codex"}
+CLOUD = {"chatgpt", "codex"}  # free here, but not on this PC
 NAMES = {"claude": "anthropic", "google": "gemini", "openai-responses": "openai"}
 
 
 class LimitReached(ProviderError):
     """The user's own daily limit. Its text is for them; trying again won't help."""
+
+
+class PrivateMode(ProviderError):
+    """The user wants nothing to leave this PC. Its text is for them; trying again won't help."""
 
 
 def price(spec: str, prompt: int = 0, now: float | None = None) -> Price | None:
@@ -116,11 +124,17 @@ def record(spec: str, usd: float | None, **tokens: Any) -> None:
 def spent(since: float | None = None, until: float | None = None, d: Path | None = None, job: str | None = None) -> tuple[float, int, int]:
     """(dollars, calls, calls without a known price) in that time; today when not given.
     `job`: only what this background job cost, or with "" only what ran on the screen."""
-    d = d or folder()
-    until = time.time() if until is None else until
-    days = {_file(d, until), _file(d, until if since is None else since)} if d else set()
     usd, calls, unknown = 0.0, 0, 0
-    for path in days:
+    for row in _rows(since, time.time() if until is None else until, d or folder(), job):
+        calls += 1
+        unknown += row["usd"] is None
+        usd += row["usd"] or 0.0
+    return usd, calls, unknown
+
+
+def _rows(since: float | None, until: float, d: Path | None, job: str | None) -> list[dict]:
+    out = []
+    for path in sorted({_file(d, until), _file(d, until if since is None else since)}) if d else ():
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
         except OSError:
@@ -128,16 +142,30 @@ def spent(since: float | None = None, until: float | None = None, d: Path | None
         for ln in lines:
             try:
                 row = json.loads(ln)
-                if (since is not None and row["t"] < since) or row["t"] > until + 1:
+                if (since is not None and row["t"] + 0.001 < since) or row["t"] > until + 1 or job is not None and row.get("job", "") != job:
                     continue
-                if job is not None and row.get("job", "") != job:
-                    continue
-                calls += 1
-                unknown += row["usd"] is None
-                usd += row["usd"] or 0.0
+                if row["usd"] is None or row["usd"] + 0.0 >= 0:
+                    out.append(row)
             except (ValueError, KeyError, TypeError):
                 continue
-    return usd, calls, unknown
+    return out
+
+
+def models(since: float, until: float | None = None, d: Path | None = None, job: str | None = None) -> list[str]:
+    """The planners that worked in that time, in the order they came in: ["Haiku 5.5", "Sonnet 5.6"]. `job` as in `spent`."""
+    out: list[str] = []
+    for row in _rows(since, time.time() if until is None else until, d or folder(), job):
+        name = _called(str(row.get("model", "")))
+        if name and "tokens_out" in row and name not in out:  # not the safety questions
+            out.append(name)
+    return out
+
+
+def _called(spec: str) -> str:
+    """"anthropic:claude-haiku-5-5" -> "Haiku 5.5"."""
+    name = spec.partition(":")[2].rpartition("/")[2].removeprefix("claude-")
+    name = re.sub(r"(?<=\d)-(?=\d)", ".", name).replace("-", " ")
+    return " ".join(w.upper() if w == "gpt" else w[:1].upper() + w[1:] for w in name.split())
 
 
 def limit(d: Path | None = None) -> float | None:
@@ -183,9 +211,39 @@ def _guess(messages: Any, images: Any) -> int:
     return text // 3 + 1600 * len(images or ())
 
 
+def private_too(made: Any, *calls: str) -> Any:
+    """The same cloud client, whose `calls` are refused while the user's mode is Private, also when it was made before."""
+    for name in calls:
+        if (call := getattr(made, name, None)) is None:
+            continue
+        if inspect.isasyncgenfunction(call):
+            @functools.wraps(call)
+            async def guarded(*args, _call=call, **kw):
+                if modes.private():
+                    raise PrivateMode(modes.PRIVATE)
+                inner = _call(*args, **kw)
+                try:
+                    async for chunk in inner:
+                        yield chunk
+                finally:
+                    await inner.aclose()
+        else:
+            @functools.wraps(call)
+            async def guarded(*args, _call=call, **kw):
+                if modes.private():
+                    raise PrivateMode(modes.PRIVATE)
+                return await _call(*args, **kw)
+        setattr(made, name, guarded)
+    return made
+
+
 def metered(provider: Any) -> Any:
-    """The same provider, with every call checked against the limit first and written down after."""
+    """The same provider, with every call checked against the limit first and written down after.
+    One that is not on this PC gets no call while the mode is Private."""
     spec, stream = getattr(provider, "name", ""), getattr(provider, "stream", None)
+    vendor = NAMES.get(v := spec.partition(":")[0], v)
+    if spec and stream is not None and (vendor not in FREE or vendor in CLOUD):
+        stream = private_too(provider, "stream").stream
     if folder() is None or not spec or stream is None or (p := price(spec)) is not None and not p.out:
         return provider
 
@@ -218,6 +276,8 @@ def live(model: str, usage: Any, minutes: float = 0.0) -> None:
     """A cloud Live session's own tokens and minutes. Raises when they reach the limit."""
     from .live.base import PER_MINUTE
 
+    if modes.private():
+        raise PrivateMode(modes.PRIVATE)
     if usd := usage.cost(model) + minutes * PER_MINUTE.get(model, 0.0):
         record(f"live:{model}", usd)
         if (top := limit()) is not None and (used := spent()[0]) >= top:

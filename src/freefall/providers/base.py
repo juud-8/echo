@@ -201,7 +201,7 @@ def plain_failure(exc: BaseException, provider_name: str = "") -> tuple[str, boo
     name = _PLANNER_NAMES.get(provider_name.split(":", 1)[0], "the planner")
     cap = name[:1].upper() + name[1:]
     for e in _chain(exc):
-        if type(e).__name__ == "LimitReached":  # Echo's daily limit (spending.py imports this module)
+        if type(e).__name__ in ("LimitReached", "PrivateMode"):  # Echo's daily limit and Private mode (spending.py imports this module)
             return str(e), False
         if isinstance(e, ModelRefused):
             return f"{cap} declined this request, so I stopped. Try asking in other words.", False

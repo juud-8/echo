@@ -768,9 +768,10 @@ class LocalLiveBackend:
             return
         from .. import curator, jobs, memory, modes, team, tidy, typing_intent
 
+        modes.follow()  # it may have been changed in the menu or on the phone
         if (new_mode := modes.classify_mode_command(goal)) is not None:
             spec = modes.ModeStore().set_mode(new_mode)
-            os.environ.update(modes.env_for_mode(spec))
+            modes.follow()
             await self._say(f"Switched to {spec.label} mode.")
             return
         if tidy.classify_tidy_command(goal):

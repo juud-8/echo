@@ -25,7 +25,7 @@ import threading
 import uuid
 from collections.abc import Awaitable, Callable
 
-from . import connected
+from . import connected, modes, router
 from .live import owl_plan
 from .live.offscreen import OffScreen, question
 from .providers.base import ProviderError, blip_delay, plain_failure
@@ -213,12 +213,14 @@ async def serve(read: Callable[[], str], write: Callable[[dict], None], provider
             del asked[key]
 
     text = await first
+    modes.follow()
     if provider is None:
         from .config import load_config
-        from .providers import get_provider
 
-        cfg = load_config()
-        provider = get_provider(os.environ.get("ECHO_PLAN_MODEL") or getattr(cfg, "plan_model", "") or cfg.provider, cfg)
+        route = router.Route(load_config())
+        if why := route.blocked():
+            return write({"ev": "end", "state": "failed", "text": why})
+        provider = route.get(goal=text)
     try:
         state, said = await Worker(text, provider, Side(text, ask, lambda what: write({"ev": "doing", "text": what}))).run()
     finally:

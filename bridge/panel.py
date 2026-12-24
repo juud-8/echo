@@ -54,6 +54,8 @@ def activity_tab(log: activity.Activity, now: float | None = None) -> dict:
     for r in log.rows(60):
         cost = money(r.get("usd", 0)) if r.get("usd") else "cost unknown" if r.get("unpriced") else "no cost"
         about = [when(r["t"], now), took(float(r.get("secs", 0))), cost] if r.get("secs") else [when(r["t"], now)]
+        if r.get("models"):
+            about.append(", then ".join(map(str, r["models"][:3])))
         if r.get("by") in BY:
             about.append(BY[r["by"]])
         rows.append({"text": r["text"], "sub": r.get("result", ""), "about": " · ".join(about),

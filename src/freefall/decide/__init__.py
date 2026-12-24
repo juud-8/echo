@@ -53,4 +53,10 @@ def get_decider(spec: str, config: Config | None = None) -> Decider:
         module = importlib.import_module(f"{__name__}.{mod_name}")
     except ModuleNotFoundError as exc:
         raise ConfigError(f"decider {kind!r} is not available in this build ({exc.name})") from exc
-    return instantiate(module, "Decider", rest, config)
+    made = instantiate(module, "Decider", rest, config)
+    if mod_name in ("openai_decisions", "gemini_decisions", "jev"):
+        # Echo: Private mode. The gate then uses its offline check, as it does without a key.
+        from ..spending import private_too
+
+        private_too(made, "decide")
+    return made

@@ -313,6 +313,7 @@ class FreefallService:
 
             _mstate = _modes.ModeStore(Path(FOLDERS["ECHO_MODE_DIR"])).load()
             _mode = _modes.resolve_mode(_mstate["active"])
+            env["ECHO_PLAN_CLOUD_OWN"] = env["ECHO_PLAN_CLOUD"]  # for when the user leaves Private (modes.follow)
             for _k, _v in _modes.env_for_mode(_mode).items():
                 env[_k] = _v
             _gurl = _mstate.get("remote_gpu_url", "")

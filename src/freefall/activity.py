@@ -74,7 +74,8 @@ class Activity:
             return None
         now = time.time()
         usd, _, unknown = spending.spent(row["t"], now, self.folder, job="")
-        return self._keep({**row, "ok": ok, "result": clean(result), "secs": round(now - row["t"], 1), "usd": round(usd, 6), "unpriced": unknown})
+        return self._keep({**row, "ok": ok, "result": clean(result), "secs": round(now - row["t"], 1), "usd": round(usd, 6), "unpriced": unknown,
+                           "models": spending.models(row["t"], now, self.folder, job="")})
 
     def add(self, text: str, by: str, ok: bool | None, result: str, *, job: str = "", began: float = 0.0) -> dict:
         """Something that took no time and no call: a job that was saved, or one that could not run.
@@ -83,7 +84,7 @@ class Activity:
         began = began or now
         usd, _, unknown = spending.spent(began, now, self.folder, job=job) if job else (0, 0, 0)
         return self._keep({"t": began, "by": by, "text": clean(text), "ok": ok, "result": clean(result), "secs": round(now - began, 1),
-                           "usd": round(usd, 6), "unpriced": unknown})
+                           "usd": round(usd, 6), "unpriced": unknown, "models": spending.models(began, now, self.folder, job=job) if job else []})
 
     def _keep(self, row: dict) -> dict:
         try:

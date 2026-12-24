@@ -119,6 +119,7 @@ MODES: dict[str, ModeSpec] = {
 }
 
 DEFAULT_MODE = "balanced"
+PRIVATE = "Private mode is on, so I send nothing to a cloud model. Pick another mode for this: right-click the cloud, then Modes."
 
 _MODE_ALIASES: dict[str, str] = {
     "balanced": "balanced",
@@ -315,3 +316,26 @@ class ModeStore:
         state = self.load()
         state.update(fields)
         return self.save(state)
+
+
+def private() -> bool:
+    """May nothing go to a cloud model right now? The mode file says it, wherever the mode was changed."""
+    if os.environ.get("ECHO_MODE_DIR", "").strip():
+        return ModeStore().current_mode().local_only
+    return os.environ.get("ECHO_LOCAL_ONLY") == "1"
+
+
+def follow() -> None:
+    """Make this program do what the mode file says: the menu, a typed command and the phone change only the file.
+    Without Echo's mode folder (plain Freefall) nothing changes."""
+    if not os.environ.get("ECHO_MODE_DIR", "").strip():
+        return
+    mode = ModeStore().current_mode()
+    if mode.id == os.environ.get("ECHO_MODE"):
+        return
+    env, was_private = env_for_mode(mode), os.environ.get("ECHO_LOCAL_ONLY") == "1"
+    if mode.local_only and not was_private:
+        os.environ["ECHO_PLAN_CLOUD_OWN"] = os.environ.get("ECHO_PLAN_CLOUD", "always")
+    elif was_private and not mode.local_only:  # back to what the user had before Private turned the cloud off
+        env["ECHO_PLAN_CLOUD"] = os.environ.pop("ECHO_PLAN_CLOUD_OWN", "") or "always"
+    os.environ.update(env)

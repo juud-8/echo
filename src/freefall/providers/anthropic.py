@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import AsyncIterator, Sequence
 
 from ._http import sse_json
@@ -51,8 +52,10 @@ def thinking_options(model: str, *, mode_override: str | None = None) -> dict:
     """Echo: Claude Haiku 5.5 thinks before every answer unless told not to,
     which costs the planner 0.5-1 s a turn. FREEFALL_ANTHROPIC_THINKING:
     "low" (default: measured on Windows, thinking off pressed the wrong
-    buttons and looped), "off", "medium"/"high", or "model" (its own default)."""
-    if not model.startswith("claude-haiku-5"):
+    buttons and looped), "off", "medium"/"high", or "model" (its own default).
+    Sonnet and Opus from 5.5 on always think and answer "disabled" with an error 400: they get their lowest effort."""
+    always = re.match(r"claude-(?:sonnet|opus)-5-[5-9]", model) is not None
+    if not always and not model.startswith("claude-haiku-5"):
         return {}
     raw = (
         mode_override
@@ -61,6 +64,8 @@ def thinking_options(model: str, *, mode_override: str | None = None) -> dict:
     )
     mode = raw.strip().lower()
     if mode in ("off", "adaptive_fast"):
+        if always:
+            return {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}}
         return {"thinking": {"type": "disabled"}}
     if mode in ("low", "medium", "high"):
         return {"thinking": {"type": "adaptive"}, "output_config": {"effort": mode}}
