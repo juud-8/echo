@@ -21,6 +21,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from .redact import redact
 from .safety.outside import orders
 
 KINDS = ("preference", "fact", "project", "lesson")
@@ -34,7 +35,17 @@ _WORD_RE = re.compile(r"[a-z0-9]{2,}")
 _STOP = frozenset({
     "the", "and", "for", "with", "that", "this", "from", "into", "about",
     "what", "when", "where", "your", "have", "has", "was", "were", "are",
+    # Words most requests have: sharing one says nothing about what the request is about.
+    "to", "in", "on", "of", "at", "by", "up", "so", "if", "or", "as", "an", "be", "is", "it", "do", "we", "us", "me",
+    "my", "am", "go", "no", "can", "you", "please", "will", "would", "could", "should", "how", "who", "why", "all",
+    "any", "some", "more", "not", "but", "its", "our", "them", "they", "then", "there", "here", "out", "off", "over",
+    "just", "also", "get", "set", "put", "new", "one", "use", "make", "show", "open", "find", "tell",
 })
+# A note that may hold a secret stays on this PC, whatever the request says.
+_SECRET_RE = re.compile(
+    r"\b(?:pass(?:word|code|phrase)|pin|api[ _-]?key|token|secret|(?:pairing|recovery|security|door|alarm) code)s?\b",
+    re.I,
+)
 _REMEMBER_CMD_RE = re.compile(
     r"^(?:(?:hey|ok|okay)\s+echo[,\s]+)?(?:please\s+)?"
     r"(?:remember(?:\s+that)?|save\s+to\s+memory|note\s+to\s+memory)\s*[:,]?\s+(?P<body>.+)$",
@@ -107,7 +118,7 @@ def _format_note(note_id: str, title: str, text: str, kind: str, source: str, cr
 def _parse_note(path: Path, *, quarantined: bool = False) -> MemoryNote | None:
     try:
         raw = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     meta: dict[str, str] = {}
     body = raw
@@ -239,15 +250,32 @@ class MemoryStore:
         return [n for _, n in scored[:max(0, limit)]]
 
     def prompt_context(self, query: str, *, limit: int = 5, max_chars: int = 1200) -> str:
-        """Compact verified memory block suitable for appending to planner context."""
-        hits = self.search(query, limit=limit)
-        if not hits:
-            return ""
+        """The notes that share a word with the request, as lines for the planner, or "".
+
+        Read again here: a note on disk may have been edited since it was saved.
+        """
+        if not _tokens(query):
+            return ""  # search() would hand back the newest notes, whatever they are about
+        hits = [
+            n for n in self.search(query, limit=50)
+            if not orders(f"{n.title}\n{n.text}") and not _SECRET_RE.search(f"{n.title} {n.text}")
+        ][:limit]
         lines, used = [], 0
         for n in hits:
-            line = f"- [{n.kind}] {n.text[:220]}"
+            line = f"- [{n.kind}] {redact(' '.join(n.text.split()))[:220]}"
             if used + len(line) > max_chars:
                 break
             lines.append(line)
             used += len(line)
         return "\n".join(lines)
+
+
+def for_planner(goal: str) -> str:
+    """What the user asked Echo to remember that fits this request, for the planner prompt, or ""."""
+    from .modes import ModeStore
+
+    store = MemoryStore(default_folder(ModeStore().load().get("obsidian_vault", "")))
+    found = store.prompt_context(goal)
+    if not found:
+        return ""
+    return "The user asked you to remember these before. Use one only if this request needs it:\n" + found

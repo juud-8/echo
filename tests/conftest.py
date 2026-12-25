@@ -254,6 +254,15 @@ def _risk_model_on(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_memory(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
+    """The planner prompt carries what Echo was asked to remember: tests never see this computer's notes."""
+    home = tmp_path_factory.mktemp("echo-memory")
+    monkeypatch.setenv("ECHO_MEMORY_DIR", str(home / "memory"))
+    monkeypatch.setenv("ECHO_MODE_DIR", str(home / "mode"))
+    monkeypatch.delenv("ECHO_OBSIDIAN_VAULT", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_user_config(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
     """Tests never read this computer's ~/.config/freefall/config.toml: Echo's
     launcher writes one (stt = "parakeet:v3", a local grounder) that would

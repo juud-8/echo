@@ -441,39 +441,3 @@ def test_each_preset_takes_one_exact_version():
         for server in preset["config"]["mcpServers"].values():
             package = server["args"][1]
             assert re.fullmatch(r"(@[\w-]+/)?[\w-]+@\d+\.\d+\.\d+", package), package
-
-
-def _preset(tools, vault: str) -> list[str]:
-    """Tap the Obsidian preset with this folder in the settings. Returns what the panel said."""
-    c = Caller()
-
-    class Store:
-        def load(self):
-            return {"obsidian_vault": vault}
-
-    tools.hub.mode_store = Store()
-    asyncio.run(tools.handle(c, "tool.preset", {"id": "obsidian"}))
-    return c.sent
-
-
-@pytest.mark.parametrize("vault", ["", "Notes"])
-def test_the_obsidian_preset(tools, tmp_path, monkeypatch, vault):
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    if vault:
-        (tmp_path / vault / ".obsidian").mkdir(parents=True)
-        vault = str(tmp_path / vault)
-
-    _preset(tools, vault)
-    s = connected.every(tools.folder)[0]
-    own = tmp_path / ".freefall" / "memory"
-    assert s.command == ["npx", "-y", "obsidian-mcp@2.0.1", "serve", "--vault", f"memory={vault or own}"]
-    # Echo's memory folder is made a vault only when it is the one in use.
-    assert (own / ".obsidian").is_dir() is not bool(vault)
-    assert not s.on
-
-
-def test_the_obsidian_preset_says_when_the_folder_is_not_a_vault(tools, tmp_path):
-    (tmp_path / "Notes").mkdir()
-    (said,) = _preset(tools, str(tmp_path / "Notes"))
-    assert "isn't a vault" in said and not connected.every(tools.folder)
-    assert not list((tmp_path / "Notes").iterdir())  # the user's folder is left as it is

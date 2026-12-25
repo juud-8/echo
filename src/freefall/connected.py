@@ -88,26 +88,9 @@ class Server:
         return clean(" ".join(out), 200)
 
 
-def obsidian_args(vault: Path) -> list[str]:
-    """How npx starts the Obsidian server on one vault. The folder needs an .obsidian folder in it."""
-    return ["-y", "obsidian-mcp@2.0.1", "serve", "--vault", f"memory={vault}"]
-
-
 # Ready-to-add MCP server presets (always added OFF until the user turns them on).
 # Their versions are pinned: a newer release is taken on purpose, after trying it.
 PRESETS: dict[str, dict] = {
-    "obsidian": {
-        "label": "Obsidian Vault (Memory)",
-        "config": {
-            "mcpServers": {
-                "obsidian": {
-                    "command": "npx",
-                    "args": obsidian_args(Path.home() / ".freefall" / "memory"),
-                }
-            }
-        },
-        "note": "Points at Echo's Markdown memory folder by default (open it in Obsidian as a vault, or update the path to your own vault). Needs Node.js 22 or newer.",
-    },
     "playwright": {
         "label": "Playwright (Fast Browser)",
         "config": {

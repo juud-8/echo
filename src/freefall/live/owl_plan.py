@@ -20,7 +20,7 @@ from io import BytesIO
 import httpx
 from PIL import Image
 
-from .. import connected
+from .. import connected, memory
 from ..types import Frame
 from . import registry
 
@@ -394,6 +394,8 @@ class Planner:
             parts.append(self.windows_context)
         if self.notes_context:
             parts.append(self.notes_context)
+        if known := memory.for_planner(self.goal):
+            parts.append(known)
         if tools := connected.for_planner(self.goal):
             parts.append(tools)
         if self.plan:

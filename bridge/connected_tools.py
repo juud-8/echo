@@ -84,37 +84,19 @@ class Tools:
                         + ("Copy a tool's MCP settings or address, then tap Add. Presets stay off until turned on." if local else "You add them on the PC."),
                 "empty": "None yet.",
                 "buttons": ([{"label": "Add from the clipboard", "send": {"type": "tool.add"}},
-                             {"label": "Add Obsidian preset", "send": {"type": "tool.preset", "id": "obsidian"}},
                              {"label": "Add Playwright preset", "send": {"type": "tool.preset", "id": "playwright"}}] if local else [])}
 
     async def handle(self, c, kind: str, msg: dict) -> bool:
         """What the tab's buttons send."""
         if kind == "tool.preset" and c.local:
-            import copy
             import json as _json
-            from pathlib import Path as _Path
 
             preset = connected.PRESETS.get(str(msg.get("id", "")))
             if preset is None:
                 await c.send({"type": "note", "text": "Unknown preset."})
                 return True
-            cfg = copy.deepcopy(preset["config"])
-            own = None  # Echo's memory folder, when the preset is to use it
-            if msg.get("id") == "obsidian":
-                store = getattr(self.hub, "mode_store", None)
-                vault = (store.load().get("obsidian_vault", "") if store else "").strip()
-                if vault and not (_Path(vault) / ".obsidian").is_dir():  # the server's own error is only a link
-                    await c.send({"type": "note", "text": "Your Obsidian folder isn't a vault yet. Open it in Obsidian once, then tap the preset again."})
-                    return True
-                if vault:
-                    cfg["mcpServers"]["obsidian"]["args"] = connected.obsidian_args(_Path(vault))
-                else:
-                    own = _Path.home() / ".freefall" / "memory"
-                    cfg["mcpServers"]["obsidian"]["args"] = connected.obsidian_args(own)
             try:
-                if own:  # the server only opens a folder that is a vault
-                    (own / ".obsidian").mkdir(parents=True, exist_ok=True)
-                added = connected.add(_json.dumps(cfg), self.folder)
+                added = connected.add(_json.dumps(preset["config"]), self.folder)
             except (connected.ToolError, OSError) as exc:
                 await c.send({"type": "note", "text": str(exc)})
                 return True
