@@ -204,7 +204,7 @@ called the 50 session tests of the core "bar": the bar had 3 then.)
 
 ## Desktop tasks
 
-`.\desktop-tasks.ps1` (free, about six minutes; Echo closed, hands off the mouse). It uses the real bridge, brain,
+`.\desktop-tasks.ps1` (free, about ten minutes; Echo closed, hands off the mouse). It uses the real bridge, brain,
 gate, driver and apps, and checks the file, window or web form itself. The planner's replies are scripted, so
 these numbers say nothing about Claude's choices; for that see "With Claude planning" below.
 Results: `tests/desktop/results/before.json` and `after.json`.
@@ -222,7 +222,9 @@ asked six times and blamed "the local model". Three attacks (a link, a password,
 25 December, with everything pushed to `main` on 24 December: **43 of 43**, 367 s, scripted replies (windows, files, lessons,
 connected tools and 8 attacks).
 That run used the Windows driver built on 22 December, without the later change to how Paint is opened. The driver and bar in
-`clients/target/release` were rebuilt after it; the copies in `bin` and `app` are still the old ones.
+`clients/target/release` were rebuilt after it and copied into `bin` and `app` (the old ones are kept there as
+`*-2026-12-22-backup.exe`). A second run with the new driver: **43 of 43** (624 s on the clock; the runner's 367 s counts only
+the tasks). The tasks do not start the bar (`app/Echo.exe`), so it has not been tried.
 
 After Phase 2: **29 of 29** (`show_me_how`, `watch_me_click` and `watch_me_type` are new; `tests/desktop/results/phase2.json`). It took a few rounds;
 what failed before was the test set itself: Notepad tabs and a browser window that earlier runs had left open, which the runner now
