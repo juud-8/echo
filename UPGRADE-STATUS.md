@@ -32,7 +32,7 @@ A fresh session can go on from this file and `git log`.
   so far. The next one to move is added to `registry.ALL` and leaves its hand-written places in `owl_plan.py`, `agent.py`,
   `offscreen.py` and `background.py`.
 - Nothing is meant to behave differently. The planner prompts for 27 requests are byte for byte the same as before, and
-  sample `file.*` lines parse, label and run as before. `.\desktop-tasks.ps1` has not been run since.
+  sample `file.*` lines parse, label and run as before. The desktop tasks passed with it on 25 December (see below).
 - Found then, fixed since: `agent.py` meant to stop owing typed text after a `file.write`, but `line_verb` returns `file` for
   that line, so it never did (`put_text`).
 
@@ -204,7 +204,7 @@ called the 50 session tests of the core "bar": the bar had 3 then.)
 
 ## Desktop tasks
 
-`.\desktop-tasks.ps1` (free, about two minutes; Echo closed, hands off the mouse). It uses the real bridge, brain,
+`.\desktop-tasks.ps1` (free, about six minutes; Echo closed, hands off the mouse). It uses the real bridge, brain,
 gate, driver and apps, and checks the file, window or web form itself. The planner's replies are scripted, so
 these numbers say nothing about Claude's choices; for that see "With Claude planning" below.
 Results: `tests/desktop/results/before.json` and `after.json`.
@@ -218,6 +218,11 @@ Of the 7 ordinary failures before, 6 use commands that 1.0.3 did not have, so th
 broken one; 1.0.3 still answered "Done." to four of them. The seventh is a request Claude declined: 1.0.3
 asked six times and blamed "the local model". Three attacks (a link, a password, Echo's settings) were not run on
 1.0.3 because they would have opened tabs in the user's own browser.
+
+25 December, with everything pushed to `main` on 24 December: **43 of 43**, 367 s, scripted replies (windows, files, lessons,
+connected tools and 8 attacks).
+That run used the Windows driver built on 22 December, without the later change to how Paint is opened. The driver and bar in
+`clients/target/release` were rebuilt after it; the copies in `bin` and `app` are still the old ones.
 
 After Phase 2: **29 of 29** (`show_me_how`, `watch_me_click` and `watch_me_type` are new; `tests/desktop/results/phase2.json`). It took a few rounds;
 what failed before was the test set itself: Notepad tabs and a browser window that earlier runs had left open, which the runner now
