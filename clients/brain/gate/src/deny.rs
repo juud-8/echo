@@ -1222,7 +1222,17 @@ pub fn normalize_for_deny(text: &str) -> String {
     // add a deny.
     // main's reading before #340 (ansi_c_strings_v1) comes first and as it
     // was, so this is never laxer than main.
-    let mut readings: Vec<String> = vec![ansi_c_strings_v1(&out)];
+    // Every reading changes only a $'...' or a $"...", so without either they
+    // are all the text itself (and reading it seven ways took most of the time
+    // of this check). The Python gate does the same.
+    let rewrites = out.contains("$'") || out.contains("$\"");
+    // cut only says what a NUL does, and only an escape or a typed NUL makes one.
+    let nul = out.contains('\\') || out.contains('\0');
+    let mut readings: Vec<String> = vec![if rewrites {
+        ansi_c_strings_v1(&out)
+    } else {
+        out.to_string()
+    }];
     // #340's reading of case, esac and $(( (legacy) is checked too, so the
     // newer reading can only add a deny.
     for (quotes, cut, legacy) in [
@@ -1233,6 +1243,9 @@ pub fn normalize_for_deny(text: &str) -> String {
         (false, true, false),
         (false, false, false),
     ] {
+        if !rewrites || (!cut && !nul) {
+            continue;
+        }
         let r = ansi_c_reading(&out, quotes, cut, legacy);
         if !readings.contains(&r) {
             readings.push(r);

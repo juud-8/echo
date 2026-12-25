@@ -57,6 +57,14 @@ def _focus_hwnd(hwnd: int) -> None:
         u32.SetForegroundWindow(wintypes.HWND(hwnd))
 
 
+def told(res: dict) -> str:
+    """What tidy_now did, in words. It claims nothing that did not happen."""
+    logs = f" Removed {res['pruned_logs']} empty log(s)." if res["pruned_logs"] else ""
+    if not res["closed_windows"] and not res["cleared_notes"]:
+        return "Nothing to close: Echo does not keep track of the windows it opens yet." + logs
+    return f"Tidied up: closed {res['closed_windows']} window(s), cleared {res['cleared_notes']} note(s)." + logs
+
+
 async def tidy_now(hub, *, restore_focus: bool = True, runs_dir: Path | None = None) -> dict:
     """Close tracked Echo-opened helper windows, clear floating notes, and prune empty run logs."""
     ledger: tidy.WindowLedger = getattr(hub, "ledger", tidy.WindowLedger())
@@ -70,7 +78,8 @@ async def tidy_now(hub, *, restore_focus: bool = True, runs_dir: Path | None = N
             await hub.ff.send({"type": "ink.clear"})
         except Exception:
             pass
-    if restore_focus and ledger.restore_hwnd:
+    # Only after closing something: otherwise the window the user went to stays in front.
+    if restore_focus and closed and ledger.restore_hwnd:
         _focus_hwnd(ledger.restore_hwnd)
     ledger.reset()
     pruned = tidy.prune_empty_runs(runs_dir or (ROOT / "runs"))

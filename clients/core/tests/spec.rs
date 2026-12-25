@@ -53,6 +53,7 @@ fn keys_fit(spec: &Value, def: &str, payload: &impl serde::Serialize) {
 }
 
 #[test]
+#[cfg_attr(not(has_protocol_spec), ignore = "protocol/freefall-protocol.v1.json is not in the public repository")]
 fn same_events_media_header_and_modes() {
     let s = spec();
     let c2b: BTreeSet<String> = CLIENT_TO_BRAIN.iter().map(|e| e.to_string()).collect();
@@ -74,6 +75,7 @@ fn same_events_media_header_and_modes() {
 }
 
 #[test]
+#[cfg_attr(not(has_protocol_spec), ignore = "protocol/freefall-protocol.v1.json is not in the public repository")]
 fn client_payloads_fit_the_spec() {
     let s = spec();
     let display = DisplayInfo {
@@ -216,6 +218,7 @@ fn client_payloads_fit_the_spec() {
 }
 
 #[test]
+#[cfg_attr(not(has_protocol_spec), ignore = "protocol/freefall-protocol.v1.json is not in the public repository")]
 fn every_brain_example_parses() {
     let s = spec();
     let mut parsed = 0;

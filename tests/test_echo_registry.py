@@ -49,3 +49,12 @@ def test_a_capability_is_in_the_prompt_only_when_the_request_calls_for_it():
         assert not set(cap.lines) & set(owl_plan.system_for("open Spotify").split("\n"))
         if cap.in_every_job and not cap.screen:
             assert set(cap.lines) <= set(background.system_for("open Spotify").split("\n"))
+
+
+def test_a_written_file_settles_text_that_was_still_owed():
+    from freefall.live.agent import put_text
+
+    assert put_text('file.write "notes.txt" "milk"')
+    assert put_text('type "milk" (ok)')
+    assert not put_text('file.list "Documents"')
+    assert not put_text('type "milk" (denied: risk 1.00)')

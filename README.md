@@ -64,6 +64,10 @@ Open **Skills** from the cloud's menu (**Activity**, then **Skills**) or on the 
 
 Echo keeps the names of the buttons and fields you used, never what you typed, and nothing at all when a password was involved. It stays on your PC (`%USERPROFILE%\.freefall\workflows.json`). A task that types into a document works only in that document: with another one in front, Echo says so and types nothing. It works in apps whose buttons have names in Windows. If Echo can't find something again, it tells you instead of saving a skill that would fail.
 
+### Remember things
+
+Say or type "Remember that my resume is in Documents\Jobs." Echo keeps it as a Markdown note on your PC (`%USERPROFILE%\.freefall\memory`, or your Obsidian vault if you set one). Later, up to 5 notes that share a word with your request go to the planner, so your AI provider sees them; in Private mode nothing leaves the PC. A note that mentions a password, PIN, code, key or token is kept but never sent.
+
 ### Connected tools
 
 Echo can ask another program instead of clicking through a website: "What's on my calendar tomorrow?" Such programs are called MCP servers, and many apps offer one.

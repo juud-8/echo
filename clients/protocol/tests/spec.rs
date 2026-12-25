@@ -131,6 +131,7 @@ fn check<T: DeserializeOwned + Serialize>(spec: &Value, def: &str) {
 }
 
 #[test]
+#[cfg_attr(not(has_protocol_spec), ignore = "protocol/freefall-protocol.v1.json is not in the public repository")]
 fn every_client_example_decodes_for_each_of_its_events() {
     let s = spec();
     let mut seen = vec![];
@@ -159,6 +160,7 @@ fn every_client_example_decodes_for_each_of_its_events() {
 }
 
 #[test]
+#[cfg_attr(not(has_protocol_spec), ignore = "protocol/freefall-protocol.v1.json is not in the public repository")]
 fn client_payloads_round_trip_with_every_field() {
     let s = spec();
     check::<SessionCreate>(&s, "SessionCreate");
@@ -185,6 +187,7 @@ fn client_payloads_round_trip_with_every_field() {
 }
 
 #[test]
+#[cfg_attr(not(has_protocol_spec), ignore = "protocol/freefall-protocol.v1.json is not in the public repository")]
 fn brain_payloads_round_trip_with_every_field() {
     let s = spec();
     check::<SafetyEvent>(&s, "SafetyEvent");

@@ -895,9 +895,7 @@ class Hub:
             import tidy as bridge_tidy
 
             res = await bridge_tidy.tidy_now(self)
-            await c.send({"type": "task.done", "id": tid, "ok": True, "summary": (
-                f"Tidied up ({res['closed_windows']} closed, {res['cleared_notes']} notes, {res['pruned_logs']} empty logs)."
-            )})
+            await c.send({"type": "task.done", "id": tid, "ok": True, "summary": bridge_tidy.told(res)})
             return
         if (new_mode := panel.modes.classify_mode_command(text)) is not None:
             spec = self.mode_store.set_mode(new_mode)

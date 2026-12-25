@@ -237,3 +237,24 @@ def test_lesson_keeps_partial_steps_on_unnamed_control():
     got = lesson.learn("open file", did)
     assert got.why
     assert got.partial_steps
+
+
+def test_tidy_leaves_the_focus_alone_when_it_closed_nothing(tmp_path, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    import tidy as bridge_tidy  # the bridge's module of the same name
+
+    focused = []
+    monkeypatch.setattr(bridge_tidy, "_focus_hwnd", focused.append)
+    ledger = tidy.WindowLedger()
+    ledger.begin_task({100}, foreground_hwnd=100)
+    res = asyncio.run(bridge_tidy.tidy_now(SimpleNamespace(ledger=ledger), runs_dir=tmp_path))
+    assert not focused
+    assert bridge_tidy.told(res).startswith("Nothing to close")
+
+    monkeypatch.setattr(bridge_tidy, "_close_hwnd", lambda hwnd: True)
+    ledger.record_window(300, "calculator.exe")
+    res = asyncio.run(bridge_tidy.tidy_now(SimpleNamespace(ledger=ledger), runs_dir=tmp_path))
+    assert focused == [100]
+    assert bridge_tidy.told(res).startswith("Tidied up: closed 1")

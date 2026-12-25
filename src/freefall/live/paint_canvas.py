@@ -531,8 +531,6 @@ def render_preview(ops: Sequence[dict[str, Any]], size: int = 600, brush_px: int
 
     # Track swatch positions along a fake top bar so color clicks switch active RGB in preview too!
     active_rgb = (0, 0, 0)
-    _, _, side = box.square
-    fill_step = max(3, min(7, int(round(side / 120.0))))
 
     for op in ops:
         kind = str(op.get("op") or "").lower()

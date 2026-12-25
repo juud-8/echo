@@ -1131,6 +1131,13 @@ def line_ran(status: str) -> bool:
     return bool(_NOTED.match((status or "").strip())) or not act_failed(status)
 
 
+def put_text(status: str) -> bool:
+    """Whether this line put text somewhere: it was typed, or written to a new file.
+    (line_verb gives "file" for every file.* line, so it cannot tell them apart.)"""
+    writes = (status or "").lstrip().lower().startswith("file.write ")
+    return (writes or line_verb(status) == "type") and line_ran(status)
+
+
 def act_failed(status: str) -> bool:
     """True when one `act` result says that line did not run.
 
@@ -3098,7 +3105,7 @@ class LiveAgent(OffScreen):
                                                 chunk_seq = [ring.seq]
                                                 out_b = await self._run_plan_lines(
                                                     batch,
-                                                    prepare_next=lambda s, _b=chunk_seq: _b.__setitem__(0, s),
+                                                    prepare_next=lambda seq, _b=chunk_seq: _b.__setitem__(0, seq),
                                                 )
                                                 last_seq_cur = chunk_seq[0]
                                                 s_state["last_seq"] = last_seq_cur
@@ -3362,7 +3369,7 @@ class LiveAgent(OffScreen):
                             entry["result"] = {k: out[k] for k in ("done", "error", "feedback") if k in out}
                             if "type refused" in str(out.get("error", "")):
                                 typing_owed = True
-                            elif any(line_verb(s) in ("type", "file.write") and line_ran(s) for s in out.get("done") or []):
+                            elif any(put_text(s) for s in out.get("done") or []):
                                 typing_owed = False
                             if out.get("abandoned"):
                                 entry["abandoned"] = True

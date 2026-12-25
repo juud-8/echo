@@ -15,7 +15,7 @@ from freefall_service import BRAIN_SRC
 if str(BRAIN_SRC) not in sys.path:
     sys.path.append(str(BRAIN_SRC))  # the brain's own modules; these two need the standard library only
 
-from freefall import activity, curator, jobs, memory, modes, remote_gpu, spending, team, tidy  # noqa: E402
+from freefall import activity, curator, jobs, memory, modes, remote_gpu, spending, team, tidy  # noqa: E402, F401 (bridge.py uses panel.tidy)
 
 FOLDER = Path.home() / ".freefall" / "activity"
 LIMITS = (0.25, 0.5, 1.0, 2.0, 5.0)
@@ -258,10 +258,7 @@ async def handle(hub, c, kind: str, msg: dict) -> bool:
         import tidy as bridge_tidy
 
         res = await bridge_tidy.tidy_now(hub)
-        await c.send({"type": "note", "text": (
-            f"Tidied up: closed {res['closed_windows']} window(s), "
-            f"cleared {res['cleared_notes']} note(s), pruned {res['pruned_logs']} empty log(s)."
-        )})
+        await c.send({"type": "note", "text": bridge_tidy.told(res)})
         await hub.panel_changed("modes")
     elif kind == "trust.clear":
         trust = getattr(hub, "trust", None)

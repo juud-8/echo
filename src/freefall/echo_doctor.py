@@ -207,7 +207,7 @@ def extras(root: Path) -> list[Line]:
     """New Echo subsystems: mode preset, remote GPU endpoint, memory/Obsidian, curator, runs hygiene."""
     out: list[Line] = []
     try:
-        from . import curator, memory, modes, remote_gpu, tidy
+        from . import curator, memory, modes, remote_gpu
 
         store = modes.ModeStore()
         state = store.load()

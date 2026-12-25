@@ -1,6 +1,6 @@
 # Echo upgrade: status
 
-Work order: `ECHO-UPGRADE-PROMPT.md` (one folder up). Branch: `echo-upgrade-1.0.4` (note: ahead of `main` at `13ee91f`).
+Work order: `ECHO-UPGRADE-PROMPT.md` (one folder up). Branch: `main`; the work was done on `echo-upgrade-1.0.4`.
 A fresh session can go on from this file and `git log`.
 
 ## Done
@@ -33,15 +33,40 @@ A fresh session can go on from this file and `git log`.
   `offscreen.py` and `background.py`.
 - Nothing is meant to behave differently. The planner prompts for 27 requests are byte for byte the same as before, and
   sample `file.*` lines parse, label and run as before. `.\desktop-tasks.ps1` has not been run since.
-- Found, not changed: `agent.py` means to stop owing typed text after a `file.write`, but `line_verb` returns `file` for that
-  line, so it never does.
+- Found then, fixed since: `agent.py` meant to stop owing typed text after a `file.write`, but `line_verb` returns `file` for
+  that line, so it never did (`put_text`).
+
+## Memory reaches the planner (24 December)
+
+- "Remember that ..." saved a note that nothing read back. Now up to 5 notes that share a word with the request go into the
+  planner prompt (`memory.for_planner`), so to the cloud model when one plans. Quarantined notes, notes with orders in them and
+  notes that mention a password, PIN, code, key or token stay out, and the text is redacted. Matching is by whole words only.
+- The Obsidian preset (another program, Node 22, the same folder, no quarantine) is gone. The notes are still Markdown, and an
+  Obsidian vault can still be set as their folder. A server already added from the preset stays until it is removed.
+
+## Cleanup before main (24 December)
+
+| What was wrong | Now |
+|---|---|
+| The four deny-pattern timing tests failed here: `normalize_for_deny` read every text seven ways | Text without `$'` or `$"` is read once. Output was identical to the old code on 1,008,400 texts. The limit is still 10 ms. Python and Rust gate |
+| A file written by `file.write` still left typed text owed | `put_text` |
+| "Tidy up" reported success though nothing records the windows Echo opens; with auto-tidy on, the old window came back to the front after every task | It says there is nothing to close, and moves the focus only after closing something |
+| 6 Rust tests failed for want of the protocol file that is not public | Reported as ignored, with that reason |
+| 4 lint findings added by this work | Gone. The others were already there before it |
+
+Still open:
+- **The Rust timing test still misses here** (release build only, `--include-ignored`): up to 29 ms on a `$'...'` text with a
+  NUL, and 13 to 17 ms on a few Windows and `curl` texts, limit 15. The limit is not changed.
+- **Tidy-up does not close windows.** `WindowLedger.record_window` is never called: the brain would have to report what it opened.
+  Auto-tidy only removes empty run logs.
+- `dialog_elements_match_the_shared_fixture` (Rust) fails, as on upstream's 1.0.4: the client now lists dialog controls first and
+  the fixture does not. Writing the fixture again changes element numbers that `tests/test_gate_rust_dialog.py` uses.
 
 ## Not tested yet
 
 - A project with a real model. The whole way from the words to the files ran with the real worker program and a stand-in model server on this PC.
 - The stronger planner and Private mode against the real API or a real local model.
-- The Obsidian preset with a real model, or beside the Obsidian app. With server 2.0.1 on throwaway folders, Echo connected
-  and created, edited, read, searched and trashed a note.
+- Remembered notes with a real model. A second process found the note a first one saved; no model has read one yet.
 - The three fixes that came out of the second run with Claude (see "The second run"): unit tests, and the scripted desktop tasks pass
   with them. Claude has not used them yet.
 - "Show me how" with Claude outside Calculator, File Explorer and a simple web page, and with a real person instead of the test's stand-in.
@@ -302,9 +327,8 @@ through to the planner, where the other rules and the existing confirmations sti
   revision is gone (404 for everybody, upstream included). The new pin has the same files, same checksums.
 - **Rust gate:** upstream's public repository lacks `clients/brain/gate/src/agent.rs`, so the Rust gate did not
   compile. It is rewritten from the Python gate; all 13 parity tests pass. No shipped program uses that crate yet.
-- **Deny-pattern timing tests: not met on this PC.** The slowest texts take about 10.5 ms in Python (limit 10) and 17 ms
-  in Rust (limit 15); the limits were set on an M-series Mac. The patterns are upstream's, unchanged, and upstream's own
-  1.0.4 takes the same 10.5 ms here. For a while the Python limit was 40 ms on Windows (`8dcf272`). That was wrong, because
+- **Deny-pattern timing tests.** They missed here by a little (10.5 ms in Python, limit 10; 17 ms in Rust, limit 15) until
+  24 December, see "Cleanup before main". The patterns are upstream's, unchanged. For a while the Python limit was 40 ms on Windows (`8dcf272`). That was wrong, because
   a gate test must not be changed to make it pass, and it is 10 ms again.
 - **`canary:180m-flash`** (an optional speech model) is also gone from its address and has no matching
   revision. It now says so. `parakeet:v3` is the one Echo uses.

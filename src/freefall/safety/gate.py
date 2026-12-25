@@ -1391,20 +1391,23 @@ def normalize_for_deny(text: str) -> str:
     # reading it another way can only add a deny.
     # main's reading before #340 (ansi_c_strings_v1) comes first and as it
     # was, so this is never laxer than main.
-    readings = dict.fromkeys(
-        [ansi_c_strings_v1(out)]
-        + [
-            ansi_c_strings(out, q, c, legacy)
-            for q, c, legacy in (
-                (True, True, False),
-                (True, False, False),
-                (True, True, True),
-                (True, False, True),
-                (False, True, False),
-                (False, False, False),
-            )
-        ]
-    )
+    # Every reading changes only a $'...' or a $"...", so without either they
+    # are all the text itself (and reading it seven ways took most of the time
+    # of this check).
+    if "$'" not in out and '$"' not in out:
+        readings = [out]
+    else:
+        # cut only says what a NUL does, and only an escape or a typed NUL
+        # makes one.
+        cuts = (True, False) if "\\" in out or "\0" in out else (True,)
+        readings = dict.fromkeys(
+            [ansi_c_strings_v1(out)]
+            + [
+                ansi_c_strings(out, q, c, legacy)
+                for q, legacy in ((True, False), (True, True), (False, False))
+                for c in cuts
+            ]
+        )
     done = []
     for r in readings:
         r = re.sub(r"""(['"])([\w./-]*)\1""", r"\2", r)
